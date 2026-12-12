@@ -1,45 +1,35 @@
-# pstack-opencode-adaptor
+# pstack for OpenCode
 
-This adapter runs [Lauren Tan's pstack](https://github.com/cursor/plugins/tree/main/pstack) in OpenCode. It includes the upstream skills, their scripts and references, both subagents, the guide, and the three Cursor Team Kit skills pstack calls.
+This repository packages [Lauren Tan's pstack](https://github.com/cursor/plugins/tree/main/pstack) as a native OpenCode V2 plugin under [`harness/pstack/opencode/`](harness/pstack/opencode/).
 
 ## Install
 
-Use OpenCode v2.5.1. From a checkout of this repository, run `npm ci`. Add the absolute checkout directory to `plugins` in your project or global `opencode.jsonc`.
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/absolute/path/to/pstack-opencode-adaptor"],
-}
-```
-
-OpenCode also supports [installing a Git revision](https://opencode.ai/docs/plugins/#manage). For a revision that includes this adapter, use:
+Requires OpenCode 2.5.1 or compatible V2 release.
 
 ```sh
-opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#<commit>'
+opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'
 ```
 
-To disable the plugin by ID, append `"-pstack-opencode-adaptor"` to `plugins`.
+A `#main` entry checks for updates on startup and every 24 hours, installs newer versions automatically, and reloads the plugin.
+
+The plugin ID is `pstack`. To disable it by ID, add `"-pstack"` to `plugins` in `opencode.json(c)`.
 
 ## Use pstack
 
-1. Run `/setup-pstack` to choose models and reasoning effort for each role.
-2. Start a task with `/poteto-mode <task>` or `@poteto-mode <task>`.
-3. Run `/poteto-help` to find a workflow. If you already have a command with the same name, use `/pstack:poteto-mode`, `/pstack:setup-pstack`, or `/pstack:<skill-id>`. Both command names activate the skill by its OpenCode ID. A skill you already configured with that ID keeps precedence.
+1. Run `/pstack:setup-pstack` (or `/setup-pstack`) to choose models and reasoning effort for each role. It writes `<config>/rules/pstack-models.md` and adds its path to global `instructions`.
+2. Start a task with `/pstack:poteto-mode <task>`, `/poteto-mode <task>`, or `@poteto-mode <task>`.
+3. Run `/pstack:poteto-help` (or `/poteto-help`) for guidance on workflows and setup.
 
-The [pstack guide](docs/guide/README.md) explains the workflows. The [OpenCode adapter](docs/harness/opencode.md) translates the Cursor examples and lists the features that need a different workflow in OpenCode.
+Every bundled skill registers as `/pstack:<id>`, plus `/<id>` when that command name is free, and can be mentioned as `@<id>`. Both plugin subagents register as `pstack/poteto-agent` and `pstack/comment-sicko`.
+
+See the [pstack guide](harness/pstack/opencode/docs/guide/README.md) and the [OpenCode adapter](harness/pstack/opencode/docs/harness/opencode.md) for workflow details and Cursor-to-OpenCode mappings.
 
 ## Regenerate and verify
 
-The generator reads the shared `pstack/` and `cursor-team-kit/` sources from a [pinned revision of cursor/plugins](https://github.com/cursor/plugins/tree/69cc6836c79e0fe9ec02748f638d76b2caf0f554). It preserves executable script modes and uses this repository's [OpenCode adapter](docs/harness/opencode.md) for the mappings.
+`scripts/generate-pstack-harness-trees.mjs` fetches `/pstack/` from `cursor/plugins` `main` via a shallow sparse checkout into a temporary directory and updates `harness/pstack/opencode/` without overwriting hand-written files.
 
 ```sh
-npm ci
-npm run generate
-npm run check:upstream
-npm test
+node scripts/generate-pstack-harness-trees.mjs
+node scripts/generate-pstack-harness-trees.mjs --check
+(cd harness/pstack/opencode && npm ci && npx tsc --noEmit)
 ```
-
-Generation uses `curl` and `tar` to fetch the pinned archive. To use a clean upstream checkout at that commit instead, run `npm run generate -- /path/to/cursor/plugins` or `npm run check:upstream -- /path/to/cursor/plugins`.
-
-The integration test packs the plugin and loads it in an isolated OpenCode v2 server. It requires `opencode` on `PATH` and does not need a provider account.
