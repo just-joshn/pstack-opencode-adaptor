@@ -1,0 +1,26 @@
+{
+  "name": "pstack-opencode-adaptor-dev",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "npm run format:check && npm run lint && npm run typecheck",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint --deny-warnings",
+    "typecheck": "tsc -p harness/pstack/opencode",
+    "generate": "node scripts/generate-pstack-harness-trees.mjs",
+    "generate:check": "node scripts/generate-pstack-harness-trees.mjs --check",
+    "test:skills": "node --disable-warning=ExperimentalWarning --test \"harness/pstack/opencode/skills/*/scripts/test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "fast-check": "4.5.3",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}
