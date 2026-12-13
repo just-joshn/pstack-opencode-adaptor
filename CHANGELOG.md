@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.0.0] - 2026-12-12
+
+### Breaking changes
+
+- Changed the OpenCode plugin ID and package name from `pstack-opencode-adaptor` to `pstack`. Update any `"-pstack-opencode-adaptor"` disable entry to `"-pstack"`.
+- Moved the OpenCode V2 plugin package to `harness/pstack/opencode/`. Existing users must replace their `github:just-joshn/pstack-opencode-adaptor#<commit>` entry with `github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode`.
+
+### Changed
+
+- Bundled upstream `pstack` `0.15.51` from `cursor/plugins` `main` (`c6a1d764ee9eb0308ee099e17c04e566c76128b9`), plus the four `cursor-team-kit` skills (`deslop`, `control-cli`, `control-ui`, `verify-this`).
+- Ported `scripts/generate-pstack-harness-trees.mjs` from upstream `cursor/plugins` to fetch `/pstack/` via a shallow sparse checkout into a temporary directory, protect hand-written files in place, filter skill and agent frontmatter for OpenCode V2, and verify freshness with `--check`.
+- Simplified `harness/pstack/opencode/src/index.ts` to register skills, subagents (`pstack/poteto-agent` and `pstack/comment-sicko` with OpenCode's default custom-subagent permissions), and `/pstack:<id>` plus free `/<id>` commands using only `ctx.skill.transform`, `ctx.agent.transform`, and `ctx.command.transform`.
+- Rewrote `harness/pstack/opencode/docs/harness/opencode.md` to mirror upstream's adapter structure against OpenCode V2 docs and OpenCode 2.5.1 behavior.
+
 ## [3.0.0] - 2026-12-11
 
 ### Breaking changes

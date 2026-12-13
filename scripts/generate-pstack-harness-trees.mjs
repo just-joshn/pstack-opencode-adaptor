@@ -1,250 +1,373 @@
-import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join, posix, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+#!/usr/bin/env node
 
-const upstream = "69cc6836c79e0fe9ec02748f638d76b2caf0f554"
-const github = "https://github.com/cursor/plugins"
-const root = fileURLToPath(new URL("../", import.meta.url))
-const adapter = "docs/harness/opencode.md"
-const generated = ["agents", "skills", "docs/guide", "LICENSE", "LICENSES/cursor-team-kit.txt"]
-const kitSkills = ["control-cli", "control-ui", "deslop"]
-const adapterLine = `In OpenCode, read [the OpenCode adapter](../../${adapter}) once per session before you follow this skill. The adapter overrides Cursor-specific tools, paths, and instructions.`
-const markdownLink = /\]\(([^)\s]+)\)/g
-const namedSkillRoute = /the \*\*([a-z0-9]+(?:-[a-z0-9]+)*)\*\* skill|`\/([a-z0-9]+(?:-[a-z0-9]+)*)`/g
-const cursorMappings = [
-  [/`Task`|\bTask (tool|subagent|call)/, "`Task`"],
-  [/AskQuestion/, "`AskQuestion`"],
-  [/\btodo ?list\b/i, "Open a todolist"],
-  [/`(?:Grep|Glob)`/, "`Grep`, `Glob`"],
-  [/generalPurpose/, "`subagent_type: generalPurpose`"],
-  [/poteto-agent|comment-sicko/, "`poteto-agent`, `comment-sicko`"],
-  [/readonly: true|readonly\/Ask/, "`readonly: true`"],
-  [/readonly: false/, "`readonly: false`"],
-  [/environment: "cloud"/, '`environment: "cloud"`'],
-  [/environment: "local"/, '`environment: "local"`'],
-  [/cloud_base_branch/, "`cloud_base_branch:"],
-  [/run_in_background/, "`run_in_background: true`"],
-  [/`resume`/, "`resume`"],
-  [/file_attachments/, "`file_attachments`"],
-  [/\bclaude-[a-z]+-\d/, "`claude-<family>"],
-  [/\b(?:gemini|grok|gpt)-\d/, "A `gemini-*` or other non-Claude slug"],
-  [/inherit-parent/, "`auto` or `inherit-parent`"],
-  [/pstack-models\.mdc/, "The `pstack-models.mdc` rule"],
-  [/\.cursor\/skills/, "`.cursor/skills/`"],
-  [/\.cursor\/plugins|\.cursor-plugin/, "`~/.cursor/plugins/`"],
-  [/\.cursor\/rules|always-applied rule/, "`.cursor/rules/*.mdc`"],
-  [/github\.com\/cursor\/plugins\/blob\/main\/pstack\//, "`https://github.com/cursor/plugins/blob/main/pstack/"],
-  [/agent-transcripts|\.cursor\/projects/, "Transcripts in"],
-  [/Cursor [Aa]utomation|cursor\.(sh|com)\/automations/, "Cursor Automations:"],
-  [/Bugbot/, "Bugbot"],
-  [/[Cc]loud [Aa]gent/, "Cursor cloud agents"],
-  [/built-in PR tool/, "A built-in PR tool"],
-]
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-function read(path) {
-  return { bytes: readFileSync(path), executable: (statSync(path).mode & 0o111) !== 0 }
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Outside pstack/ so Cursor, which copies the whole plugin folder, does not install this tree too.
+const OUT = join(ROOT, "harness", "pstack");
+// Generate the OpenCode plugin tree instead of Claude Code's.
+const TREE = "opencode";
+// Point skills and docs at the OpenCode adapter instead of claude-code.md.
+const ADAPTER = "docs/harness/opencode.md";
+const GUIDE = "docs/guide";
+// OpenCode V2 loads plugins through package.json exports rather than plugin.json manifests.
+const MANIFESTS = [];
+const COMMAND = "node scripts/generate-pstack-harness-trees.mjs";
+const GITHUB = "https://github.com/cursor/plugins";
+const LINK = /\]\(([^)\s]+)\)/g;
+// Describe the OpenCode harness tree without Claude Code wording.
+const README = `# pstack harness tree
+
+This folder is generated from upstream \`pstack/skills\`, \`pstack/agents\`, \`pstack/${GUIDE}\`, \`pstack/README.md\`, and \`pstack/LICENSE\`, combined with the hand-written OpenCode plugin files in \`${TREE}/\`. Do not edit generated files by hand.
+
+Cursor uses \`pstack/\` directly, and OpenCode installs \`${TREE}/\`. The tree leaves out the rest of \`pstack/\`, such as \`pstack/automations\` and \`pstack/assets\`. A relative link to a pstack file that the tree leaves out points at that file on GitHub \`main\` instead.
+
+After editing the generator or hand-written files, run \`${COMMAND}\` from the repository root and commit the result.
+`;
+
+// List every hand-written file in harness/pstack/opencode/ so the generator reads them in place and never rewrites them.
+const HAND_WRITTEN = [
+  "package.json",
+  "package-lock.json",
+  "tsconfig.json",
+  "src/index.ts",
+  "docs/harness/opencode.md",
+  "skills/deslop/SKILL.md",
+  "skills/control-cli/SKILL.md",
+  "skills/control-ui/SKILL.md",
+  "skills/verify-this/SKILL.md",
+];
+const HAND_WRITTEN_SET = new Set(HAND_WRITTEN);
+
+// Keep only OpenCode-supported skill frontmatter fields and drop Cursor's icon, color, and paths.
+const SKILL_FRONTMATTER_KEYS = new Set([
+  "name",
+  "description",
+  "metadata",
+  "disable-model-invocation",
+  "license",
+  "compatibility",
+]);
+
+// Replace upstream's three Claude Code install passages with OpenCode equivalents and fail if any is missing.
+const INSTALL_REPLACEMENTS = [
+  {
+    path: "README.md",
+    find: [
+      "in claude code:",
+      "",
+      "```bash",
+      "/plugin marketplace add cursor/plugins",
+      "/plugin install pstack@cursor-plugins",
+      "```",
+      "",
+      "claude code leaves auto-update off for third-party marketplaces, so pstack stays on the version you installed. to turn it on, run `/plugin`, open the **marketplaces** tab, select `cursor-plugins`, and choose **enable auto-update**. to update once by hand, run `claude plugin update pstack@cursor-plugins`.",
+      "",
+      "claude code prefixes plugin commands and agents, so `/poteto-mode` is `/pstack:poteto-mode`. the [claude code adapter](./docs/harness/claude-code.md) maps every other cursor name. in claude code, `/pstack:setup-pstack` writes your model choices to `~/.claude/rules/pstack-models.md`, and a step that needs a cursor-only feature, such as bugbot or automations, is skipped with a one-line note.",
+      "",
+      "claude code installs a generated copy of pstack, including this readme and the guide, from [`harness/pstack/`](https://github.com/cursor/plugins/tree/main/harness/pstack) at the repository root. after you change pstack, run `node scripts/generate-pstack-harness-trees.mjs` from the repository root and commit the result. ci fails while the generated copy is out of date.",
+    ].join("\n"),
+    replace: [
+      "in opencode:",
+      "",
+      "```bash",
+      "opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'",
+      "```",
+      "",
+      "a `#main` entry checks for updates on startup and every 24 hours, then updates and reloads itself.",
+      "",
+      "opencode registers `/pstack:<id>` for every skill (plus `/<id>` when free) and `pstack/` for the plugin agents, so `/poteto-mode` is `/pstack:poteto-mode` or `/poteto-mode`. the [opencode adapter](./docs/harness/opencode.md) maps every other cursor name. in opencode, `/pstack:setup-pstack` writes your model choices to `<config>/rules/pstack-models.md` and adds it to `instructions`, and a step that needs a cursor-only feature, such as bugbot or automations webhooks, is skipped with a one-line note.",
+      "",
+      "opencode installs a generated copy of pstack, including this readme and the guide, from [`harness/pstack/opencode/`](https://github.com/just-joshn/pstack-opencode-adaptor/tree/main/harness/pstack/opencode) at the repository root. after you change the generator or hand-written files, run `node scripts/generate-pstack-harness-trees.mjs` from the repository root and commit the result. ci fails while the generated copy is out of date.",
+    ].join("\n"),
+  },
+  {
+    path: "docs/guide/01-setup.md",
+    find: "In Claude Code, run `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. Claude Code prefixes plugin commands, so each command in this guide takes a `pstack:` prefix there, such as `/pstack:setup-pstack`, which writes its model rule to `~/.claude/rules/pstack-models.md`. The [Claude Code adapter](../harness/claude-code.md) covers the other differences.",
+    replace: "In OpenCode, run `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'`. OpenCode registers `/pstack:<id>` for every skill (plus `/<id>` when free), such as `/pstack:setup-pstack`, which writes its model rule to `<config>/rules/pstack-models.md` and adds it to `instructions`. The [OpenCode adapter](../harness/opencode.md) covers the other differences.",
+  },
+  {
+    path: "skills/poteto-help/SKILL.md",
+    find: "pstack is built for Cursor, and it also installs in Claude Code with `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. There, each command takes a `pstack:` prefix, such as `/pstack:poteto-mode`. The [Claude Code adapter](../../docs/harness/claude-code.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations, is skipped with a one-line note.",
+    replace: "pstack is built for Cursor, and it also installs in OpenCode with `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'`. There, each command is available as `/pstack:<id>` (and `/<id>` when free), such as `/pstack:poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations webhooks, is skipped with a one-line note.",
+  },
+];
+
+const TERMS = [
+  { key: "`Task`", re: /`Task`|\bTask (tool|subagent|call)/ },
+  { key: "`AskQuestion`", re: /AskQuestion/ },
+  { key: "todolist", re: /\btodo ?list\b/i },
+  { key: "generalPurpose", re: /generalPurpose/ },
+  { key: "poteto-agent", re: /poteto-agent/ },
+  { key: "comment-sicko", re: /comment-sicko/ },
+  { key: "`readonly: true`", re: /readonly: (true|false)|readonly\/Ask/ },
+  { key: "`environment: \"cloud\"`", re: /environment: "(cloud|local)"/ },
+  { key: "cloud_base_branch", re: /cloud_base_branch/ },
+  { key: "`run_in_background: true`", re: /run_in_background/ },
+  { key: "`resume`", re: /`resume`/ },
+  { key: "`file_attachments`", re: /file_attachments/ },
+  { key: "claude-", re: /\bclaude-[a-z]+-\d/ },
+  { key: "grok-", re: /\bgrok-\d/ },
+  { key: "gpt-", re: /\bgpt-\d/ },
+  { key: "inherit-parent", re: /inherit-parent/ },
+  { key: "pstack-models.mdc", re: /pstack-models\.mdc/ },
+  { key: ".cursor/skills/", re: /\.cursor\/skills/ },
+  { key: "~/.cursor/plugins/", re: /\.cursor\/plugins|\.cursor-plugin/ },
+  { key: ".cursor/rules/", re: /\.cursor\/rules|always-applied rule/ },
+  { key: "agent-transcripts", re: /agent-transcripts|\.cursor\/projects/ },
+  { key: "Cursor-only features", re: /Bugbot|Cursor [Aa]utomation|cursor\.(sh|com)\/automations|[Cc]loud [Aa]gent|built-in PR tool/ },
+  // Add the OpenCode adapter line to skills that reference bundled cursor-team-kit skills.
+  { key: "cursor-team-kit", re: /cursor-team-kit/ },
+];
+const ROUTE_KEY = "Run another pstack skill";
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function walk(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    if (name === ".DS_Store" || name === "node_modules") return [];
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path) : [path];
+  });
 }
 
-function filesUnder(root, path) {
-  if (!existsSync(join(root, path))) return []
-  const info = statSync(join(root, path))
-  if (!info.isDirectory()) return [path]
-  return readdirSync(join(root, path))
-    .filter((name) => name !== ".DS_Store" && name !== "node_modules")
-    .sort()
-    .flatMap((name) => filesUnder(root, posix.join(path, name)))
+function file(path) {
+  return { bytes: readFileSync(path), executable: (statSync(path).mode & 0o111) !== 0 };
 }
 
-function cursorTerms(markdown) {
-  return [...markdown.matchAll(/^\| (.+?) \|/gm)]
-    .map(([, term]) => term)
-    .filter((term) => term !== "Cursor" && term !== "---")
-}
-
-function findWrappedSkills(files, guideTerms) {
-  const wrappedSkills = new Set()
-  const required = new Set()
-  for (const [path, { bytes }] of files) {
-    const skill = path.match(/^skills\/([^/]+)\/.*\.md$/)?.[1]
-    if (!skill) continue
-    const entry = `skills/${skill}/SKILL.md`
-    if (!files.has(entry)) continue
-
-    const text = bytes.toString("utf8")
-    const mappings = cursorMappings.filter(([pattern]) => pattern.test(text)).map(([, fragment]) => fragment)
-    const hasBareRoute = text.split("\n").some((line) =>
-      [...line.matchAll(namedSkillRoute)].some(([, bold, command]) => {
-        const name = bold ?? command
-        return name !== skill && files.has(`skills/${name}/SKILL.md`) && !line.includes(`(../${name}/`)
-      })
-    )
-    if (hasBareRoute) mappings.push("Run another pstack skill")
-    for (const fragment of mappings) required.add(fragment)
-    if (mappings.length) wrappedSkills.add(entry)
+// Parse YAML frontmatter into top-level key blocks so fields can be filtered without external dependencies.
+function splitFrontmatter(text) {
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(\r?\n[\s\S]*)$/);
+  if (!match) return null;
+  const blocks = [];
+  for (const line of match[1].split(/\r?\n/)) {
+    const keyMatch = line.match(/^([A-Za-z0-9_-]+):/);
+    if (keyMatch) {
+      blocks.push({ key: keyMatch[1], lines: [line] });
+    } else if (blocks.length > 0) {
+      blocks[blocks.length - 1].lines.push(line);
+    }
   }
-  const missing = [...required].filter((fragment) => !guideTerms.some((term) => term.startsWith(fragment)))
-  if (missing.length) throw new Error(`OpenCode adapter has no row for:\n${missing.join("\n")}`)
-  return wrappedSkills
+  return { blocks, rest: match[2] };
 }
 
-function render(source) {
-  const pstack = join(source, "pstack")
-  const kit = join(source, "cursor-team-kit")
-  const files = new Map()
-  for (const path of ["agents", "skills", "docs/guide", "LICENSE"]) {
-    const inputs = filesUnder(pstack, path)
-    if (!inputs.length) throw new Error(`Missing upstream input: ${join(pstack, path)}`)
-    for (const input of inputs) files.set(input, { ...read(join(pstack, input)), origin: pstack })
-  }
-  const wrappedSkills = findWrappedSkills(files, cursorTerms(readFileSync(join(root, adapter), "utf8")))
-  for (const id of kitSkills) {
-    const path = `skills/${id}`
-    if (!existsSync(join(kit, path, "SKILL.md"))) throw new Error(`Missing upstream skill: ${id}`)
-    for (const input of filesUnder(kit, path)) files.set(input, { ...read(join(kit, input)), origin: kit })
-  }
-  files.set("LICENSES/cursor-team-kit.txt", read(join(kit, "LICENSE")))
-
-  for (const [path, entry] of files) {
-    if (path === "skills/poteto-mode/scripts/worktree-audit.sh") {
-      const text = entry.bytes.toString("utf8")
-        .replace(/# GNU coreutils[\s\S]*?(?=# PR state)/, "")
-        .replace(/# Transcripts dir:[\s\S]*?(?=now=)/, "")
-        .replace(/\t# Most recent chat[\s\S]*?(?=\tcase "\$dirty")/, [
-          '\tlast=$(opencode api session.list --param "directory=$wt" --param limit=1 --param order=desc 2>/dev/null \\',
-          `\t\t| jq -r '.data[0].time.updated // empty | (. / 1000 | floor | strftime("%Y-%m-%d"))' 2>/dev/null)`,
-          '\tlast=${last:-unknown}',
-          "",
-          "",
-        ].join("\n"))
-        .replace(/\t\t\tif \[ "\$recent" = yes \][\s\S]*?(?= ;;)/,
-          '\t\t\tif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=verify-session-usage\n\t\t\telse bucket=review; fi')
-        .replaceAll(`awk '/^worktree /{print $2`, `awk '/^worktree /{print substr($0, 10)`)
-        .replace("| while read -r wt;", "| while IFS= read -r wt;")
-      entry.bytes = Buffer.from(text)
-    }
-    if (!path.endsWith(".md")) continue
-    let text = entry.bytes.toString("utf8")
-    if (wrappedSkills.has(path) || /^skills\/(?!principle-)[^/]+\/SKILL\.md$/.test(path)) {
-      text = text.replace(/^---\n[\s\S]*?\n---\n(?:\n# [^\n]+\n)?/, (opening) => (
-        `${opening}\n${adapterLine}\n`
-      ))
-    }
-    if (path.startsWith("agents/")) {
-      text = text.replace(/^---\n([\s\S]*?)\n---/, (_, header) => (
-        `---\n${header.replace(/^(?:is_background|model):.*\n?/gm, "").trimEnd()}\nmode: subagent\n---`
-      ))
-    }
-    if (path === "agents/poteto-agent.md") {
-      text = text.replace(/\bTask spawn\b/, "subagent launch")
-        .replace(/With no path, before any other work, search [^\n]+?(?= Navigate to a leaf)/,
-          "If your parent gave you no path, load the `poteto-mode` skill by ID.")
-    }
-    if (path === "skills/poteto-help/SKILL.md") {
-      text = text.replace(/^1\. Install with .+$/m, "1. Follow the [OpenCode installation steps](../../README.md#install).")
-        .replace(/^pstack is built for Cursor, and it also installs in Claude Code .+$/m,
-          "In OpenCode, slash commands also accept the `pstack:` prefix, as in `/pstack:poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names and explains how to report a skipped Cursor-only step.")
-    }
-    if (path === "skills/poteto-mode/playbooks/worktree-cleanup.md") {
-      text = text.replace("The transcript scan is slow, so background it.",
-        "The script queries OpenCode for each worktree's most recent session. `unknown` is inconclusive.")
-        .replace("since a hand-typed `myrepo-worktrees/x` misses one that lives at `.cursor/worktrees/myrepo/x`",
-          "because OpenCode can configure the worktree directory")
-        .replaceAll("verify-recent-chat", "verify-session-usage")
-        .replace("The lever has marked `safe` a worktree the user had pinned, so the pinned set wins.",
-          "Ask the operator about pinned sessions if the sidebar is unavailable.")
-        .replace("For every `verify-session-usage` row, or anything you doubt, fan subagents out to read the transcripts",
-          "For every `verify-session-usage` row, or anything you doubt, use the OpenCode adapter to identify in-scope sessions and fan subagents out to read them")
-        .replace(/^5\. Prune the confirmed set\..*$/m,
-          "5. Prune the confirmed set. Use OpenCode's worktree removal for worktrees it manages. Use `git worktree remove <path>` for other Git worktrees. If removal reports uncommitted or untracked files, show the operator and obtain a decision before forcing removal. Confirm with `df -h /` and re-list.")
-        .replace(/, `~\/Library\/Application Support\/Cursor` \(`state\.vscdb\.backup`, and `snapshots\/roots\/<root>` where a `<root>` named for a folder you opened as a workspace balloons\)/, "")
-    }
-    if (path === "docs/guide/01-setup.md") {
-      text = text.replace(/## Install the plugin\n[\s\S]*?(?=## Pick your models)/,
-        "## Install the plugin\n\nFollow [the OpenCode installation steps](../../README.md#install).\n\n")
-        .replace("~/.cursor/rules/pstack-models.mdc", "~/.config/opencode/rules/pstack-models.md")
-        .replace(".cursor/skills/verify-<app>/", ".opencode/skills/verify-<app>/")
-        .replace(/^Watch the todo list\.[^\n]+/m,
-          "Follow the todo list when enabled, or the checklist in the conversation. The first items come from the Feature playbook.")
-        .replace(/From here you can type normal follow-ups\.[^\n]+/,
-          "Follow up in the same session. Use `/poteto-mode` again when you start a new task.")
-    }
-    if (path.startsWith("docs/guide/")) {
-      text = text.replace(/^(# .+\n)/, `$1\nThe [OpenCode adapter](../harness/opencode.md) maps the Cursor examples in this guide.\n`)
-    }
-
-    const upstreamDir = entry.origin === kit ? "cursor-team-kit" : "pstack"
-    text = text.replace(markdownLink, (link, href) => {
-      const target = href.split(/[?#]/, 1)[0]
-      if (!target || /^(?:[a-z]+:|\/)/i.test(target)) return link
-      const local = posix.normalize(posix.join(posix.dirname(path), target)).replace(/\/$/, "")
-      const suffix = href.slice(target.length)
-      if (local === "docs/harness/claude-code.md") return `](${posix.relative(posix.dirname(path), adapter)}${suffix})`
-      if (files.has(local) || [...files.keys()].some((key) => key.startsWith(`${local}/`))) return link
-      if (local === adapter || local === "README.md") return link
-      const repositoryPath = posix.normalize(posix.join(upstreamDir, local))
-      const original = join(source, repositoryPath)
-      if (repositoryPath.startsWith("../") || !existsSync(original)) return link
-      const kind = statSync(original).isDirectory() ? "tree" : "blob"
-      return `](${github}/${kind}/${upstream}/${repositoryPath}${suffix})`
-    })
-    entry.bytes = Buffer.from(text)
-  }
-  return files
+// Filter skill frontmatter to OpenCode-supported keys.
+function filterSkillFrontmatter(text) {
+  const parsed = splitFrontmatter(text);
+  if (!parsed) return text;
+  const kept = parsed.blocks.filter(({ key }) => SKILL_FRONTMATTER_KEYS.has(key));
+  return `---\n${kept.flatMap(({ lines }) => lines).join("\n")}\n---${parsed.rest}`;
 }
 
-const args = process.argv.slice(2)
-const check = args[0] === "--check"
-if (check) args.shift()
-if (args.length > 1 || args[0]?.startsWith("-")) {
-  throw new Error("Usage: node scripts/generate-pstack-harness-trees.mjs [--check] [cursor-plugins-directory]")
+// Rewrite agent frontmatter to keep name and description, set mode: subagent, and drop Cursor-only fields.
+function rewriteAgentFrontmatter(text) {
+  const parsed = splitFrontmatter(text);
+  if (!parsed) return text;
+  const kept = parsed.blocks.filter(({ key }) => key === "name" || key === "description");
+  kept.push({ key: "mode", lines: ["mode: subagent"] });
+  return `---\n${kept.flatMap(({ lines }) => lines).join("\n")}\n---${parsed.rest}`;
 }
 
-let scratch
+// Download upstream /pstack/ from cursor/plugins main into a temporary sparse checkout without storing upstream in this repo.
+const TMP = mkdtempSync(join(tmpdir(), "pstack-upstream-"));
 try {
-  let source
-  if (args.length) {
-    source = resolve(args[0])
-    const revision = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
-    const changes = execFileSync("git", [
-      "-C", source, "status", "--porcelain=v1", "--untracked-files=all", "--", "pstack", "cursor-team-kit",
-    ], { encoding: "utf8" })
-    if (revision !== upstream || changes) {
-      throw new Error(`The source checkout must be at ${upstream}, with clean pstack and cursor-team-kit trees.`)
+  execFileSync("git", ["-C", TMP, "init", "-q"]);
+  execFileSync("git", ["-C", TMP, "remote", "add", "origin", `${GITHUB}.git`]);
+  execFileSync("git", ["-C", TMP, "sparse-checkout", "init", "--cone"]);
+  execFileSync("git", ["-C", TMP, "sparse-checkout", "set", "pstack"]);
+  execFileSync("git", ["-C", TMP, "fetch", "-q", "--depth=1", "--filter=blob:none", "origin", "main"]);
+  execFileSync("git", ["-C", TMP, "checkout", "-q", "FETCH_HEAD"]);
+
+  const PSTACK = join(TMP, "pstack");
+  const SKILLS = join(PSTACK, "skills");
+  const TREE_DIR = join(OUT, TREE);
+
+  // Fail if upstream adds any path owned by HAND_WRITTEN or if a hand-written file is missing.
+  for (const rel of HAND_WRITTEN) {
+    if (existsSync(join(PSTACK, rel))) {
+      console.log(`FAIL upstream pstack/${rel} conflicts with hand-written file`);
+      process.exit(1);
     }
-  } else {
-    scratch = mkdtempSync(join(tmpdir(), "pstack-upstream-"))
-    const archive = join(scratch, "source.tar.gz")
-    execFileSync("curl", ["-fLsS", "--retry", "2", "-o", archive, `https://codeload.github.com/cursor/plugins/tar.gz/${upstream}`])
-    execFileSync("tar", ["-xzf", archive, "-C", scratch, "--strip-components=1"])
-    source = scratch
+    if (!existsSync(join(TREE_DIR, rel))) {
+      console.log(`FAIL missing hand-written file harness/pstack/${TREE}/${rel}`);
+      process.exit(1);
+    }
   }
 
-  const expected = render(source)
-  if (check) {
-    const actual = generated.flatMap((path) => filesUnder(root, path))
-    const drift = [...new Set([...expected.keys(), ...actual])].filter((path) => {
-      if (!expected.has(path) || !existsSync(join(root, path))) return true
-      const have = read(join(root, path))
-      const want = expected.get(path)
-      return have.executable !== want.executable || !have.bytes.equals(want.bytes)
-    })
-    if (drift.length) {
-      console.error(`Generated files differ. Run npm run generate.\n${drift.join("\n")}`)
-      process.exitCode = 1
-    } else {
-      console.log(`Generated pstack files match ${upstream}.`)
+  // Copy the hand-written OpenCode adapter into the temporary upstream tree before building.
+  mkdirSync(dirname(join(PSTACK, ADAPTER)), { recursive: true });
+  copyFileSync(join(TREE_DIR, ADAPTER), join(PSTACK, ADAPTER));
+
+  const skills = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
+
+  function classify(skill) {
+    const dir = join(SKILLS, skill);
+    const others = skills.filter((name) => name !== skill).join("|");
+    const route = new RegExp(`the \\*\\*(?<bold>${others})\\*\\* skill|\`/(?<command>${others})\``, "g");
+    const linksToSkill = (line, name) => line.includes(`(../${name}/`);
+    const namesBareSkill = (line) =>
+      [...line.matchAll(route)].some(({ groups }) => !linksToSkill(line, groups.bold ?? groups.command));
+    const usesCursorNames = new Set();
+    for (const path of walk(dir).filter((path) => path.endsWith(".md"))) {
+      const text = readFileSync(path, "utf8");
+      for (const term of TERMS) if (term.re.test(text)) usesCursorNames.add(term.key);
+      if (text.split("\n").some(namesBareSkill)) usesCursorNames.add(ROUTE_KEY);
     }
+    const text = readFileSync(join(dir, "SKILL.md"), "utf8");
+    const wrap = usesCursorNames.size > 0 && /^# /m.test(text);
+    return { usesCursorNames, wrap };
+  }
+
+  const classes = new Map(skills.map((skill) => [skill, classify(skill)]));
+  const problems = [];
+  const users = new Map();
+  for (const [skill, { usesCursorNames, wrap }] of classes) {
+    if (usesCursorNames.size > 0 && !wrap) problems.push(`skills/${skill}/SKILL.md uses Cursor names but has no H1`);
+    for (const key of usesCursorNames) users.set(key, [...(users.get(key) ?? []), skill]);
+    // OpenCode derives the skill ID from its folder name, so frontmatter `name` must match the folder name and kebab-case pattern.
+    const frontmatter = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+    const name = frontmatter.match(/^name:(.*)$/m)?.[1].trim().replace(/^(["'])(.*)\1$/, "$2");
+    if (name !== skill) problems.push(`skills/${skill}/SKILL.md has name ${JSON.stringify(name ?? "")}, not its folder name ${skill}`);
+    if (!SKILL_NAME.test(skill) || skill.length > 64) problems.push(`skills/${skill} is not lowercase words joined by hyphens, at most 64 characters`);
+  }
+  const adapter = readFileSync(join(PSTACK, ADAPTER), "utf8");
+  for (const [key, using] of users) {
+    if (!adapter.includes(key)) problems.push(`OpenCode adapter has no row for ${key}, used by ${using.join(", ")}`);
+  }
+  for (const problem of problems) console.log(`FAIL ${problem}`);
+  if (problems.length > 0) process.exit(1);
+
+  // The pstack-relative path that a relative link in `from` points at, if that path exists.
+  function resolve(from, href) {
+    const target = href.replace(/[#?].*/, "");
+    if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) return undefined;
+    const path = posix.join(posix.dirname(from), target).replace(/\/$/, "");
+    return existsSync(join(PSTACK, path)) ? path : undefined;
+  }
+
+  function has(files, path) {
+    return files.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`));
+  }
+
+  function render() {
+    // Skills read the adapter, the guide, and the README at runtime, so OpenCode never fetches them.
+    const copies = [
+      ...walk(SKILLS),
+      ...walk(join(PSTACK, "agents")),
+      ...walk(join(PSTACK, GUIDE)),
+      join(PSTACK, ADAPTER),
+      join(PSTACK, "README.md"),
+    ];
+    const files = new Map(copies.map((path) => [relative(PSTACK, path), file(path)]));
+    // Include hand-written files from harness/pstack/opencode/ in place without rewriting them.
+    for (const rel of HAND_WRITTEN) {
+      if (!files.has(rel)) files.set(rel, file(join(TREE_DIR, rel)));
+    }
+    // Point skills that use Cursor names or cursor-team-kit at the OpenCode adapter.
+    const line =
+      `In OpenCode, read [the OpenCode adapter](../../${ADAPTER}) once per session before you follow this skill. ` +
+      "It maps the Cursor names in pstack skills to OpenCode.";
+    for (const [skill, { wrap }] of classes) {
+      const path = `skills/${skill}/SKILL.md`;
+      let text = filterSkillFrontmatter(files.get(path).bytes.toString("utf8"));
+      if (wrap) text = text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`);
+      files.get(path).bytes = Buffer.from(text);
+    }
+    // Rewrite agent frontmatter for OpenCode subagents.
+    for (const [path, entry] of files) {
+      if (!path.startsWith("agents/") || !path.endsWith(".md")) continue;
+      entry.bytes = Buffer.from(rewriteAgentFrontmatter(entry.bytes.toString("utf8")));
+    }
+    // Apply the required OpenCode install passage replacements and fail if any upstream passage is missing.
+    for (const { path, find, replace } of INSTALL_REPLACEMENTS) {
+      const entry = files.get(path);
+      const text = entry?.bytes.toString("utf8") ?? "";
+      if (!text.includes(find)) {
+        console.log(`FAIL expected install passage not found in ${path}`);
+        process.exit(1);
+      }
+      entry.bytes = Buffer.from(text.replace(find, replace));
+    }
+    files.set("LICENSE", file(join(PSTACK, "LICENSE")));
+    for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
+    for (const [path, entry] of files) {
+      if (!path.endsWith(".md")) continue;
+      const before = entry.bytes;
+      const text = before.toString("utf8").replace(LINK, (link, href) => {
+        const target = resolve(path, href);
+        if (!target || target.split("/")[0] === ".." || has(files, target)) return link;
+        const kind = statSync(join(PSTACK, target)).isDirectory() ? "tree" : "blob";
+        return `](${GITHUB}/${kind}/main/pstack/${target}${href.slice(href.search(/[#?]|$/))})`;
+      });
+      const after = Buffer.from(text);
+      // Fail if link rewriting or any transform would alter a hand-written file.
+      if (HAND_WRITTEN_SET.has(path) && !after.equals(before)) {
+        console.log(`FAIL generator would modify hand-written file harness/pstack/${TREE}/${path}`);
+        process.exit(1);
+      }
+      entry.bytes = after;
+    }
+    // Verify no hand-written file differs from its on-disk content.
+    for (const rel of HAND_WRITTEN) {
+      const disk = file(join(TREE_DIR, rel));
+      const gen = files.get(rel);
+      if (!gen || !gen.bytes.equals(disk.bytes) || gen.executable !== disk.executable) {
+        console.log(`FAIL generator would modify hand-written file harness/pstack/${TREE}/${rel}`);
+        process.exit(1);
+      }
+    }
+    return files;
+  }
+
+  // OpenCode installs only the tree, so a relative link that works from pstack/ has to work inside the tree too.
+  // Links to pstack files that the tree leaves out already point at GitHub, so a failure here is a link that leaves pstack/.
+  const files = render();
+  const rendered = new Map([["README.md", { bytes: Buffer.from(README), executable: false }]]);
+  const dangling = [];
+  for (const [path, entry] of files) {
+    rendered.set(`${TREE}/${path}`, entry);
+    if (!path.endsWith(".md")) continue;
+    for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
+      const target = resolve(path, href);
+      if (target && !has(files, target)) dangling.push(`harness/pstack/${TREE}/${path} links to ${href}, which is not in the tree`);
+    }
+  }
+  for (const link of dangling) console.log(`FAIL ${link}`);
+  if (dangling.length > 0) process.exit(1);
+
+  if (process.argv.includes("--check")) {
+    const onDisk = new Map(existsSync(OUT) ? walk(OUT).map((path) => [relative(OUT, path), file(path)]) : []);
+    const drifted = [...new Set([...rendered.keys(), ...onDisk.keys()])].sort().filter((path) => {
+      const [want, have] = [rendered.get(path), onDisk.get(path)];
+      return !want || !have || !want.bytes.equals(have.bytes) || want.executable !== have.executable;
+    });
+    for (const path of drifted.slice(0, 20)) console.log(`harness/pstack/${path}`);
+    if (drifted.length > 0) {
+      console.log(`harness/pstack is out of date. Run \`${COMMAND}\` and commit the result.`);
+      process.exit(1);
+    }
+    console.log("harness/pstack is up to date.");
   } else {
-    for (const path of generated) rmSync(join(root, path), { recursive: true, force: true })
-    for (const [path, { bytes, executable }] of expected) {
-      const target = join(root, path)
-      mkdirSync(dirname(target), { recursive: true })
-      writeFileSync(target, bytes)
-      chmodSync(target, executable ? 0o755 : 0o644)
+    // Preserve hand-written files in place: delete only stale generated files and skip rewriting hand-written files.
+    const handWrittenRendered = new Set(HAND_WRITTEN.map((rel) => `${TREE}/${rel}`));
+    if (existsSync(OUT)) {
+      for (const path of walk(OUT)) {
+        const rel = relative(OUT, path);
+        if (!rendered.has(rel) && !handWrittenRendered.has(rel)) rmSync(path, { force: true });
+      }
     }
+    for (const [path, { bytes, executable }] of rendered) {
+      if (handWrittenRendered.has(path)) continue;
+      mkdirSync(dirname(join(OUT, path)), { recursive: true });
+      writeFileSync(join(OUT, path), bytes);
+      chmodSync(join(OUT, path), executable ? 0o755 : 0o644);
+    }
+    const wrapped = [...classes.values()].filter(({ wrap }) => wrap).length;
+    console.log(`${skills.length} skills, ${wrapped} SKILL.md files with the adapter line`);
   }
 } finally {
-  if (scratch) rmSync(scratch, { recursive: true, force: true })
+  rmSync(TMP, { recursive: true, force: true });
 }
