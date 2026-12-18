@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -88,6 +88,95 @@ test("legacy native reviewers in another config layer block readiness even with 
   assert.ok(f.calls().some((c) => c.includes("config.get") && c.includes("location[directory]=/proj")));
 });
 
+function discovered(files) {
+  const dir = mkdtempSync(join(scratch, "opencode-"));
+  for (const [file, contents] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), contents);
+  }
+  return { dir, entry: { type: "directory", path: dir } };
+}
+
+const agentFile = (frontmatter = "") =>
+  `---\nmode: subagent\n${frontmatter}description: Local reviewer\n---\nReview only.\n`;
+
+for (const { label, files, id } of [
+  { label: "nested path", files: { "agents/pstack/readonly/old.md": agentFile() }, id: "pstack/readonly/old" },
+  {
+    label: "name override",
+    files: { "agents/local.md": agentFile("name: pstack/readonly/old\n") },
+    id: "pstack/readonly/old",
+  },
+  {
+    label: "quoted name override",
+    files: { "agent/x/y.md": agentFile('name: "pstack/readonly"\n') },
+    id: "pstack/readonly",
+  },
+  {
+    label: "singular agent directory",
+    files: { "agent/pstack/readonly/deep/er.md": "Plain body\n" },
+    id: "pstack/readonly/deep/er",
+  },
+  { label: "mode file", files: { "mode/local.md": agentFile("name: pstack/readonly/m\n") }, id: "pstack/readonly/m" },
+]) {
+  test(`a native Markdown reviewer from a ${label} blocks readiness`, async () => {
+    const { dir, entry } = discovered(files);
+    const f = fake([[builtin, pstack({ status: "active" })]], [entry]);
+    const r = await run(f.bin);
+    assert.equal(r.code, 1, r.stdout);
+    assert.ok(r.stderr.includes(id), r.stderr);
+    assert.ok(r.stderr.includes(dir), r.stderr);
+    assert.match(r.stderr, /outlive pstack/);
+  });
+}
+
+test("unrelated Markdown agents and other files in discovery directories do not block readiness", async () => {
+  const { entry } = discovered({
+    "agents/reviewer.md": agentFile(),
+    "agents/team/pstack/readonly.md": agentFile(),
+    "agents/body.md": "---\nmode: subagent\n---\nname: pstack/readonly/old\n",
+    "agents/pstack/readonly/notes.txt": "not an agent",
+    "agents/node_modules/pstack/readonly/x.md": agentFile(),
+    "commands/pstack/readonly/old.md": agentFile(),
+    "modes/pstack/readonly.md": agentFile(),
+  });
+  const f = fake(
+    [[builtin, pstack({ status: "active" })]],
+    [{ type: "directory", path: join(scratch, "missing") }, entry],
+  );
+  const r = await run(f.bin);
+  assert.equal(r.code, 0, r.stderr);
+});
+
+test("agent frontmatter that cannot be verified blocks readiness", async () => {
+  const { dir, entry } = discovered({ "agents/local.md": "---\nname: [unclosed\n---\nbody\n" });
+  const f = fake([[builtin, pstack({ status: "active" })]], [entry]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 1, r.stdout);
+  assert.ok(r.stderr.includes(join(dir, "agents/local.md")), r.stderr);
+  assert.match(r.stderr, /could not verify/);
+});
+
+test("a discovery directory that cannot be read blocks readiness", { skip: process.getuid?.() === 0 }, async () => {
+  const { dir, entry } = discovered({ "agents/ok.md": agentFile() });
+  chmodSync(join(dir, "agents"), 0);
+  try {
+    const f = fake([[builtin, pstack({ status: "active" })]], [entry]);
+    const r = await run(f.bin);
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.stderr, /could not verify/);
+  } finally {
+    chmodSync(join(dir, "agents"), 0o755);
+  }
+});
+
+test("an unknown config entry type blocks readiness", async () => {
+  const f = fake([[builtin, pstack({ status: "active" })]], [{ type: "remote", path: "/r" }]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 1, r.stdout);
+  assert.match(r.stderr, /could not verify/);
+});
+
 test("passes --server through to opencode", async () => {
   const f = fake([[builtin, pstack({ status: "active" })]]);
   const r = await run(f.bin, ["--server", "http://127.0.0.1:9"]);
@@ -130,6 +219,20 @@ test("an unrelated plugin failure cannot hide active pstack", async () => {
   const f = fake([[builtin, pstack({ status: "active" }), { ...failedLoad, id: "other" }]]);
   const r = await run(f.bin);
   assert.equal(r.code, 0, r.stderr);
+});
+
+test("an unrelated plugin that fails before reporting an ID cannot hide active pstack", async () => {
+  const f = fake([[builtin, pstack({ status: "active" }), failedLoad]]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /pstack is active/);
+});
+
+test("a failure without an ID from the active pstack source still blocks readiness", async () => {
+  const f = fake([[builtin, pstack({ status: "active" }), { ...failedLoad, source: { type: "local", path: "/p" } }]]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /unknown plugin failed: Plugin failed to load \(\/p\)/);
 });
 
 test("reports a missing opencode binary", async () => {

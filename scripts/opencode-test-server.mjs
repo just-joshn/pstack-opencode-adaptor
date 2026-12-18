@@ -68,5 +68,5 @@ export async function startOpenCode(root, { cwd = root, dataHome, timeout = 10_0
     const result = JSON.parse(text);
     return result.data ?? result;
   }
-  return { api, stop };
+  return { api, stop, origin, password };
 }

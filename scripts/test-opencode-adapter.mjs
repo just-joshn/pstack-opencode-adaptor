@@ -804,3 +804,36 @@ test("the API handoff keeps the selected model and activates the worker before a
   assert.equal((await api(`session/${parent.id}`)).location.directory, directory);
   assert.equal(git(directory, "status", "--porcelain"), "");
 });
+
+function readiness(directory) {
+  const check = fileURLToPath(new URL("scripts/check-readiness.mjs", pkg));
+  return execFileSync(process.execPath, [check, "--directory", directory, "--server", server.origin], {
+    env: { PATH: process.env.PATH, HOME: scratch, OPENCODE_TEST_HOME: scratch, OPENCODE_PASSWORD: server.password },
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+}
+
+test("readiness catches a project Markdown reviewer that overrides its filename", async () => {
+  const dir = join(scratch, "markdown-reviewer");
+  const agents = join(dir, ".opencode", "agents");
+  await mkdir(agents, { recursive: true });
+  await writeFile(join(agents, "local.md"), `---\nname: ${reader}\nmode: subagent\n---\nReview only.\n`);
+  await writeFile(
+    join(dir, "opencode.json"),
+    JSON.stringify({ plugins: [{ package: target, options: { roleSeats: [reader] } }] }),
+  );
+  assert.throws(() => readiness(dir), { status: 1, stderr: /pstack\/readonly\/research/ });
+});
+
+test("readiness accepts active pstack when a different plugin fails during import", async () => {
+  const dir = join(scratch, "import-failure");
+  const other = join(dir, "other");
+  await mkdir(other, { recursive: true });
+  await writeFile(join(other, "package.json"), JSON.stringify({ name: "other", type: "module", main: "index.js" }));
+  await writeFile(join(other, "index.js"), 'throw new Error("unrelated import failed")');
+  await writeFile(join(dir, "opencode.json"), JSON.stringify({ plugins: [target, other] }));
+  const { api } = await location("import-failure");
+  assert.ok((await api("plugin")).some((p) => !p.id && p.source.path === other && p.state.status === "failed"));
+  assert.match(readiness(dir), /pstack is active/);
+});
