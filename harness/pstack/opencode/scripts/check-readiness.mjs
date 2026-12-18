@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 
@@ -28,6 +29,7 @@ if (![timeout, interval].every((value) => Number.isSafeInteger(value) && value >
   fail(2, usage);
 
 const bin = process.env.OPENCODE_BIN || "opencode";
+const ignored = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__"]);
 const run = promisify(execFile);
 const args = ["--param", `location[directory]=${directory}`];
 if (options.server) args.push("--server", options.server);
@@ -38,14 +40,20 @@ let active;
 do {
   const plugins = await query("plugin.list");
   loaded ||= plugins.length > 0;
+  const matches = plugins.filter((p) => p.id === options.id);
+  const running = matches.find((p) => p.state?.status === "active");
   const problems = plugins
-    .filter((p) => p.source?.type !== "builtin" && p.state?.status === "failed" && (!p.id || p.id === options.id))
+    .filter(
+      (p) =>
+        p.source?.type !== "builtin" &&
+        p.state?.status === "failed" &&
+        (p.id === options.id || (!p.id && (!running || source(p) === source(running)))),
+    )
     .map((p) => `${p.id ?? "unknown plugin"} failed: ${p.state.error ?? "unknown error"} (${source(p)})`);
   if (problems.length) fail(1, problems.join("\n"));
-  const matches = plugins.filter((p) => p.id === options.id);
   if (matches.length > 1) fail(1, `${options.id} is configured ${matches.length} times for ${directory}`);
-  if (matches[0]?.state?.status === "active") {
-    active = matches[0];
+  if (running) {
+    active = running;
     break;
   }
   const remaining = deadline - Date.now();
@@ -55,8 +63,21 @@ do {
 if (!loaded) fail(1, `OpenCode did not load plugins for ${directory} within ${timeout} ms`);
 if (!active) fail(1, `${options.id} is not installed for ${directory}`);
 if (options.id === "pstack") {
+  const reviewer = (id) => /^pstack\/readonly(?:\/|$)/.test(id);
   for (const entry of await query("config.get")) {
-    const native = Object.keys(entry.info?.agents ?? {}).filter((id) => /^pstack\/readonly(?:\/|$)/.test(id));
+    if (entry.type === "directory" && typeof entry.path === "string") {
+      for (const file of agentFiles(entry.path)) {
+        const id = await markdownID(entry.path, file);
+        if (reviewer(id))
+          fail(
+            1,
+            `Native reviewer ${id} in ${file} can outlive pstack. Remove or rename this Markdown agent before delegating.`,
+          );
+      }
+      continue;
+    }
+    if (entry.type !== "document") fail(1, "could not verify native reviewers: unexpected config entry");
+    const native = Object.keys(entry.info?.agents ?? {}).filter(reviewer);
     if (!native.length) continue;
     fail(
       1,
@@ -84,6 +105,41 @@ async function query(method) {
   } catch {
     fail(2, `unexpected output from ${bin} api ${method}`);
   }
+}
+
+function* agentFiles(root) {
+  function* walk(dir, deep, ancestors = []) {
+    try {
+      const real = realpathSync(dir);
+      if (ancestors.includes(real)) return;
+      for (const name of readdirSync(dir)) {
+        if (ignored.has(name)) continue;
+        const path = join(dir, name);
+        const stat = statSync(path, { throwIfNoEntry: false });
+        if (deep && stat?.isDirectory()) yield* walk(path, true, [...ancestors, real]);
+        else if (stat?.isFile() && name.endsWith(".md")) yield path;
+      }
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return;
+      fail(1, `could not verify native reviewers in ${dir}: ${error.code}`);
+    }
+  }
+  for (const name of ["agent", "agents"]) yield* walk(join(root, name), true);
+  for (const name of ["mode", "modes"]) yield* walk(join(root, name), false);
+}
+
+async function markdownID(root, file) {
+  try {
+    const header = readFileSync(file, "utf8").match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    if (header) {
+      const yaml = await import("yaml");
+      const name = yaml.parse(header[1])?.name;
+      if (typeof name === "string") return name;
+    }
+  } catch (error) {
+    fail(1, `could not verify native reviewers in ${file}: ${error.code ?? "invalid frontmatter"}`);
+  }
+  return relative(root, file).replaceAll("\\", "/").split("/").slice(1).join("/").slice(0, -3);
 }
 
 function source(p) {

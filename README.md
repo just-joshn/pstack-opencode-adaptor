@@ -24,7 +24,7 @@ node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"
 
 The example uses the repository path. The installed package also includes `scripts/check-readiness.mjs`. Use `--server <url>` for a private server or `--timeout <ms>` to change the 30-second deadline.
 
-- `0`: pstack is active and OpenCode's config documents contain no native reviewers.
+- `0`: pstack is active and the check found no independent reviewers in the config documents or Markdown agent directories. Other plugins can still have errors.
 - `1`: a reviewer needs repair, or the plugin is missing, failed, duplicated or timed out.
 - `2`: the CLI failed or returned an unexpected response.
 
@@ -41,7 +41,9 @@ node harness/pstack/opencode/src/setup.mjs "$(opencode debug paths config)/openc
   'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode' --repair
 ```
 
-Confirm that no native config still defines `pstack/readonly` or its seats. To disable the plugin, add `"-pstack"` to `plugins` in `opencode.json(c)`. Independently configured writers remain available.
+Run the readiness check after repair on the same filesystem as the server. It checks the directories reported by OpenCode. If a Markdown agent defines `pstack/readonly` or one of its seats, rename the agent ID or move the file out of discovery. Check both its path and its frontmatter `name`. Repair leaves Markdown files untouched. Run readiness again before delegating or disabling pstack.
+
+To disable the plugin, append `"-pstack"` to `plugins` in `opencode.json(c)`. A later `"pstack"` or `"*"` enables it again. Independently configured writers remain available.
 
 ## Use pstack
 
