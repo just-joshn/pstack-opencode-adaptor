@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { json } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const pkg = new URL("../harness/pstack/opencode/", import.meta.url);
 const roleModels = {
@@ -52,8 +52,17 @@ let stopServer;
 let origin;
 const requests = [];
 const provider = createServer(async (request, response) => {
-  requests.push(await json(request));
+  const body = await json(request);
+  requests.push(body);
   response.writeHead(200, { "Content-Type": "text/event-stream" });
+  const last = body.messages.at(-1);
+  if (last.role === "user" && last.content === "Write the setup canary") {
+    const args = JSON.stringify({ path: "canary.txt", content: "runner" });
+    const call = { index: 0, id: "call_fixture", type: "function", function: { name: "write", arguments: args } };
+    const choice = { index: 0, delta: { tool_calls: [call] }, finish_reason: "tool_calls" };
+    response.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
+    return;
+  }
   response.end('data: {"choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
 });
 
@@ -278,7 +287,7 @@ async function fixture(name, plugin, agents = {}) {
   ]);
 }
 
-async function location(name) {
+async function location(name, active = true) {
   const directory = join(scratch, name);
   const api = async (path, body, requestDirectory = directory) => {
     const url = new URL(`/api/${path}`, origin);
@@ -311,9 +320,120 @@ async function location(name) {
     }
     assert.fail(`The pstack plugin did not become active in ${at}`);
   };
-  await waitForPstack();
+  if (active) await waitForPstack();
   return { api, session, id: create.id, projectID: create.projectID, directory, waitForPstack };
 }
+
+const reader = "pstack/readonly/research";
+const runner = "pstack/poteto-agent/runner";
+const target = fileURLToPath(pkg);
+const setup = (file, plan, action = "--apply") =>
+  execFileSync(process.execPath, [fileURLToPath(new URL("src/setup.ts", pkg)), file, target, action], {
+    input: JSON.stringify(plan),
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+const plan = {
+  budget: "small",
+  roles: {
+    "feature, refactoring": [runner],
+    "bug-fix": ["auto"],
+    "perf-issue": ["inherit-parent"],
+    hillclimb: [runner],
+    "judgment and prose": ["auto"],
+    "arena runners": [runner, runner],
+    "arena cross-judge pool": [reader],
+    "swarm workers": [runner],
+    "interrogate reviewers": [reader],
+  },
+  models: { [reader]: "fixture/reader", [runner]: "fixture/reader" },
+};
+
+test("setup validates the whole change before publishing JSONC and keeps reruns stable", async () => {
+  const dir = join(scratch, "setup with spaces");
+  await mkdir(dir);
+  const file = join(dir, "opencode.jsonc");
+  const original = `{\n // keep this\n "plugins":["other",${JSON.stringify(target)}], "instructions":["memo.md"],\n}`;
+  await writeFile(file, original);
+  setup(file, plan, "--preview");
+  assert.equal(await readFile(file, "utf8"), original);
+  for (const invalid of [
+    { ...plan, roles: { ...plan.roles, "arena runners": [reader] } },
+    { ...plan, models: { [runner]: "invalid" } },
+  ]) {
+    assert.throws(() => setup(file, invalid));
+    assert.equal(await readFile(file, "utf8"), original);
+  }
+  setup(file, plan);
+  const saved = await readFile(file, "utf8");
+  assert.match(saved, /\/\/ keep this/);
+  assert.match(saved, /"other"/);
+  assert.match(saved, /"memo.md"/);
+  assert.match(saved, /"package"/);
+  assert.doesNotMatch(saved, /"spec"/);
+  const rule = await readFile(join(dir, "rules/pstack-models.md"), "utf8");
+  assert.ok(rule.includes(`arena runners: ${runner}, ${runner}\n`));
+  setup(file, plan);
+  assert.equal(await readFile(file, "utf8"), saved);
+});
+
+test("a migrated reviewer cannot write on cold start, disable, broken install or restore", async () => {
+  const name = "migration";
+  await fixture(
+    name,
+    { package: target, options: { roleSeats: [reader], readonlySkills: ["deslop"] } },
+    {
+      [reader]: { mode: "subagent", model: "fixture/reader", system: customSystem },
+    },
+  );
+  const file = join(scratch, name, "opencode.json");
+  setup(file, plan);
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  const missing = join(scratch, "broken-plugin");
+  await mkdir(missing);
+  await writeFile(join(missing, "package.json"), JSON.stringify({ name: "pstack", exports: "./index.mjs" }));
+  await writeFile(join(missing, "index.mjs"), 'import "missing-pstack-dependency";');
+  for (const [state, plugins] of Object.entries({
+    enabled: saved.plugins,
+    disabled: [...saved.plugins, "-pstack"],
+    broken: [{ package: missing }],
+    malformed: [{ spec: target }],
+    restored: saved.plugins,
+  })) {
+    const dir = join(scratch, state);
+    await mkdir(dir);
+    await writeFile(join(dir, "opencode.json"), JSON.stringify({ ...saved, plugins }));
+    const enabled = state === "enabled" || state === "restored";
+    const { api, session } = await location(state, enabled);
+    let agents = await api("agent");
+    for (let i = 0; i < 100 && !agents.some(({ id }) => id === runner); i++) {
+      await delay(50);
+      agents = await api("agent");
+    }
+    assert.ok(agents.some(({ id }) => id === runner));
+    const profile = agents.find(({ id }) => id === reader);
+    if (enabled) {
+      assert.equal(profile.model.id, "reader");
+      assert.equal(profile.system, customSystem);
+    } else {
+      assert.equal(profile, undefined, state);
+    }
+    const { id } = await session(reader, { model: { providerID: "fixture", id: "reader" } });
+    for (const action of ["edit", "shell", "execute", "subagent", "skill"]) {
+      const result = await api(`session/${id}/permission`, { action, resources: ["deslop"] });
+      assert.equal(result.effect, enabled && action === "skill" ? "allow" : "deny", `${state} ${action}`);
+    }
+    await api(`session/${id}/prompt`, { text: "Write the setup canary" });
+    await api(`experimental/session/${id}/wait`, {});
+    await assert.rejects(readFile(join(dir, "canary.txt")), { code: "ENOENT" });
+    if (enabled) {
+      const worker = await session(runner, { model: { providerID: "fixture", id: "reader" } });
+      await api(`session/${worker.id}/prompt`, { text: "Write the setup canary" });
+      await api(`experimental/session/${worker.id}/wait`, {});
+      assert.equal((await readFile(join(dir, "canary.txt"), "utf8")).trim(), "runner");
+    }
+  }
+});
 
 test("default aliases respect the setup snapshot, and commands forward the user skill and attachments", async () => {
   const { api, id, directory } = await location("defaults");
