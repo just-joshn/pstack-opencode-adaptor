@@ -139,6 +139,10 @@ export default Plugin.define({
       if (!template) continue
       profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
     }
+    const missingSeat = (id: string) => {
+      const match = seatID.exec(id)
+      return match !== null && match[1] !== bootstrap && profiles.has(match[1]) && !profiles.has(id)
+    }
     const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
       if (agent === bootstrap) return false
       const readOnly =
@@ -162,12 +166,20 @@ export default Plugin.define({
       }
     })
     await ctx.session.hook("context", (event) => {
+      const unregistered = missingSeat(event.agent)
       for (const tool of Object.keys(event.tools)) {
-        if (!permits(event.agent, tool, skillIDs)) delete event.tools[tool]
+        if (unregistered || !permits(event.agent, tool, skillIDs)) delete event.tools[tool]
       }
     })
     await ctx.permission.hook("evaluate", async (event) => {
       const agent = event.agent ?? (await ctx.session.get({ sessionID: event.sessionID })).agent
+      const target = event.action === "subagent" ? event.resources.find(missingSeat) : undefined
+      const unregistered = agent && missingSeat(agent) ? agent : target
+      if (unregistered) {
+        event.effect = "deny"
+        event.message = `Add ${unregistered} to options.roleSeats on the effective pstack plugin entry.`
+        return
+      }
       if (!permits(agent, event.action, event.resources)) event.effect = "deny"
     })
 

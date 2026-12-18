@@ -8,13 +8,31 @@ type Seat = {
   efforts?: Record<string, Effort>
 }
 type Catalog = Awaited<ReturnType<Plugin.Context["model"]["list"]>>["data"]
+type Model = Catalog[number]
 
-const rank = (effort: unknown) =>
-  effort === "max" ? levels.length : levels.findIndex((level) => effort === level)
+const knownEfforts = ["minimal", ...levels, "max"]
+const rank = (effort: unknown) => knownEfforts.findIndex((level) => effort === level)
+
+function variantRank(model: Model, variant: Model["variants"][number], mappedEffort?: Effort) {
+  // OpenCode's catalog already merges provider overlays into each model.
+  const body: Record<string, unknown> = { ...model.body, ...variant.body }
+  const fields = Object.keys(body)
+  if (fields.length) {
+    return model.package === "@opencode/ai/providers/openai-compatible" &&
+      fields.length === 1 &&
+      fields[0] === "reasoning_effort"
+      ? rank(body.reasoning_effort)
+      : -1
+  }
+
+  const settings: Record<string, unknown> = { ...model.settings, ...variant.settings }
+  const known = rank(settings.reasoningEffort ?? settings.effort)
+  return known >= 0 ? known : rank(mappedEffort)
+}
 
 function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
   if (ref === "inherit-parent" || ref === "auto") return { model: ref }
-  const match = /^([^/\s#]+)\/([^#\s]+)(?:#([^#\s]+))?$/.exec(ref)
+  const match = /^([^/#]+)\/([^#]+)(?:#([^#]+))?$/.exec(ref)
   if (!match) return { model: ref, issue: "Choose an exact OpenCode model reference." }
 
   const [, providerID, id, selectedVariant] = match
@@ -27,12 +45,12 @@ function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
   }
   if (!target) return { model: ref }
 
-  const ranked = model.variants.map(({ id, settings }) => ({
-    id,
-    effort: rank(
-      efforts && Object.hasOwn(efforts, id)
-        ? efforts[id]
-        : (settings?.reasoningEffort ?? settings?.effort),
+  const ranked = model.variants.map((variant) => ({
+    id: variant.id,
+    effort: variantRank(
+      model,
+      variant,
+      efforts && Object.hasOwn(efforts, variant.id) ? efforts[variant.id] : undefined,
     ),
   }))
   if (selectedVariant && ranked.find(({ id }) => id === selectedVariant)?.effort === -1) {

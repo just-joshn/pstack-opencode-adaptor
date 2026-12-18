@@ -27,6 +27,15 @@ const seats = [
   { model: "fixture/vendor/reasoner-fast#deep", target: "high" },
   { model: "fixture/vendor/reasoner-fast#missing" },
   { model: "fixture/disabled" },
+  { model: "fixture/Vendor/Worker Alternate", target: "high" },
+  { model: "fixture/Vendor/Worker Alternate#High Effort" },
+  { model: "fixture/minimal-only", target: "low" },
+  { model: "fixture/vendor/reasoner-fast#heavy", target: "medium", efforts: { heavy: "medium" } },
+  { model: "fixture/vendor/reasoner-fast#deep", target: "high", efforts: { deep: "high" } },
+  { model: "fixture/model-overlay", target: "medium" },
+  { model: "fixture-overlay/worker", target: "medium" },
+  { model: "fixture-overlay/safe", target: "medium" },
+  { model: "fixture/vendor/reasoner-fast#overlaid", target: "medium", efforts: { overlaid: "low" } },
 ];
 let scratch;
 let stopServer;
@@ -83,7 +92,14 @@ export default {
       options: { ...pluginConfig.options, bareAliases: false, readonlySkills: allowedSkills },
     }),
     fixture("worktree", pluginConfig),
+    fixture("override", pluginConfig),
   ]);
+  const override = join(scratch, "override", "project");
+  await mkdir(override);
+  await writeFile(
+    join(override, "opencode.json"),
+    JSON.stringify({ plugins: [{ package: plugin, options: { bareAliases: false } }] }),
+  );
   const source = join(scratch, "worktree");
   await writeFile(join(scratch, "gitconfig"), "");
   git(source, "init", "-b", "main");
@@ -174,9 +190,29 @@ async function fixture(name, plugin) {
                   { id: "light", settings: { reasoningEffort: "low" } },
                   { id: "heavy", settings: { reasoningEffort: "high" } },
                   { id: "deep", settings: {} },
+                  { id: "overlaid", settings: { reasoningEffort: "medium" }, body: { reasoning_effort: "high" } },
                 ],
               },
+              "Vendor/Worker Alternate": {
+                variants: [{ id: "High Effort", settings: { reasoningEffort: "high" } }],
+              },
+              "minimal-only": { variants: [{ id: "tiny", settings: { reasoningEffort: "minimal" } }] },
+              "model-overlay": {
+                body: { reasoning_effort: "high" },
+                variants: [{ id: "light", settings: { reasoningEffort: "low" } }],
+              },
               disabled: { disabled: true },
+            },
+          },
+          "fixture-overlay": {
+            package: "@opencode/ai/providers/openai-compatible",
+            settings: { baseURL: "http://127.0.0.1:9/v1" },
+            body: { reasoning_effort: "high" },
+            models: {
+              worker: { variants: [{ id: "light", settings: { reasoningEffort: "low" } }] },
+              safe: {
+                variants: [{ id: "raw", settings: { reasoningEffort: "high" }, body: { reasoning_effort: "medium" } }],
+              },
             },
           },
         },
@@ -187,9 +223,9 @@ async function fixture(name, plugin) {
 
 async function location(name) {
   const directory = join(scratch, name);
-  const api = async (path, body) => {
+  const api = async (path, body, requestDirectory = directory) => {
     const url = new URL(`/api/${path}`, origin);
-    url.searchParams.set("location[directory]", directory);
+    url.searchParams.set("location[directory]", requestDirectory);
     const response = await fetch(url, {
       method: body ? "POST" : "GET",
       headers: {
@@ -289,6 +325,21 @@ test("native role seats inherit templates and keep their configured models", asy
   }
 });
 
+test("a project alias override cannot leave a pstack seat with default tool permissions", async () => {
+  const { api, id, session } = await location("override/project");
+  const reader = "pstack/readonly/research";
+  const agents = await api("agent");
+  assert.ok(agents.some(({ id, model }) => id === reader && model?.id === "reader"));
+  const child = await session(reader);
+  const edit = await api(`session/${child.id}/permission`, { action: "edit", resources: ["sample file.txt"] });
+  assert.equal(edit.effect, "deny");
+  const delegate = await api(`session/${id}/permission`, {
+    action: "subagent",
+    resources: ["pstack/poteto-agent/feature"],
+  });
+  assert.equal(delegate.effect, "deny");
+});
+
 test("OpenCode enforces the readonly allowlist and denies bootstrap actions without disabling Comment Sicko edits", async () => {
   const { api, session } = await location("namespaced");
   const agents = new Map((await api("agent")).map((agent) => [agent.id, agent]));
@@ -344,7 +395,7 @@ test("OpenCode enforces the readonly allowlist and denies bootstrap actions with
   assert.equal(result.effect, "deny", "Skills require explicit opt-in");
 });
 
-test("model planning keeps exact model IDs and refuses to rank an unknown variant", async () => {
+test("model planning keeps exact IDs and respects verified variant effort", async () => {
   const { api, id } = await location("defaults");
   await api(`session/${id}/command`, { name: "test-model-plan", text: "" });
   const [message] = await api(`session/${id}/inbox`);
@@ -362,29 +413,53 @@ test("model planning keeps exact model IDs and refuses to rank an unknown varian
     assert.equal(plan[index].model, seats[index].model);
     assert.match(plan[index].issue, message);
   }
+  assert.deepEqual(plan.slice(6), [
+    { model: "fixture/Vendor/Worker Alternate#High Effort" },
+    { model: "fixture/Vendor/Worker Alternate#High Effort" },
+    { model: "fixture/minimal-only#tiny" },
+    { model: "fixture/vendor/reasoner-fast#light" },
+    { model: "fixture/vendor/reasoner-fast#deep" },
+    { model: "fixture/model-overlay", issue: "Choose a variant with a verified effort at or below the target." },
+    { model: "fixture-overlay/worker", issue: "Choose a variant with a verified effort at or below the target." },
+    { model: "fixture-overlay/safe#raw" },
+    { model: "fixture/vendor/reasoner-fast#light" },
+  ]);
 });
 
-test("the bootstrap child moves to the requested base before admitting implementation", async () => {
-  const { api, id, directory, projectID, session } = await location("worktree");
+test("the API handoff keeps the selected model and activates the worker before admitting implementation", async () => {
+  const { api, directory, projectID, session } = await location("worktree");
   const worktree = await api("worktree", { projectID, from: directory, name: "handoff", branch: "fixture-base" });
   assert.equal(git(worktree.directory, "rev-parse", "HEAD"), git(directory, "rev-parse", "fixture-base"));
   assert.notEqual(git(worktree.directory, "rev-parse", "HEAD"), git(directory, "rev-parse", "HEAD"));
 
-  const child = await session("pstack/bootstrap", { parentID: id, location: { directory: worktree.directory } });
+  const model = { providerID: "fixture", id: "vendor/reasoner-fast", variant: "heavy" };
+  const parent = await session("build", { model });
+  const child = await session("pstack/bootstrap", {
+    parentID: parent.id,
+    location: { directory: worktree.directory },
+    model: parent.model,
+  });
+  const path = `session/${child.id}`;
   assert.equal(child.location.directory, directory);
-  assert.deepEqual(await api(`session/${child.id}/inbox`), []);
-  await api(`session/${child.id}/move`, { directory: worktree.directory });
-  const moved = await api(`session/${child.id}`);
+  assert.deepEqual(await api(`${path}/inbox`), []);
+  await api(`${path}/move`, { directory: worktree.directory });
+  const moved = await api(path, undefined, worktree.directory);
   assert.equal(moved.location.directory, worktree.directory);
-  assert.equal(moved.parentID, id);
+  assert.equal(moved.parentID, parent.id);
+
+  const agent = "pstack/poteto-agent";
+  await api(`${path}/agent`, { agent }, worktree.directory);
+  const ready = await api(path, undefined, worktree.directory);
+  assert.equal(ready.agent, agent);
+  assert.deepEqual(ready.model, model);
 
   const uri = pathToFileURL(join(worktree.directory, "sample file.txt")).href;
-  const prompt = await api(`session/${child.id}/prompt`, {
-    text: "Implement only here",
-    files: [{ uri }],
-    resume: false,
-  });
+  const prompt = await api(
+    `${path}/prompt`,
+    { text: "Implement only here", files: [{ uri }], resume: false },
+    worktree.directory,
+  );
   assert.equal(Buffer.from(prompt.payload.files[0].data, "base64").toString(), attachment);
-  assert.equal((await api(`session/${id}`)).location.directory, directory);
+  assert.equal((await api(`session/${parent.id}`)).location.directory, directory);
   assert.equal(git(directory, "status", "--porcelain"), "");
 });
