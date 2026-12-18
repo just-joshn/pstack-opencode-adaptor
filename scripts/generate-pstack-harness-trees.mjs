@@ -40,7 +40,11 @@ Cursor uses \`pstack/\` directly, and OpenCode installs \`${TREE}/\`. The tree l
 After editing the generator or hand-written files, run \`${COMMAND}\` from the repository root and commit the result.
 `;
 
-const OVERRIDES = ["skills/poteto-mode/scripts/worktree-audit.sh", "skills/poteto-mode/playbooks/worktree-cleanup.md"];
+const OVERRIDES = [
+  "skills/poteto-mode/scripts/worktree-audit.sh",
+  "skills/poteto-mode/playbooks/worktree-cleanup.md",
+  "skills/sharpen/SKILL.md",
+];
 
 // List every hand-written file in harness/pstack/opencode/ so the generator reads them in place and never rewrites them.
 const HAND_WRITTEN = [
