@@ -1,0 +1,393 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+const pkg = new URL("../harness/pstack/opencode/", import.meta.url);
+const roleModels = {
+  "pstack/poteto-agent/feature": "fixture/vendor/reasoner-fast#deep",
+  "pstack/poteto-agent/bug-fix": "fixture/vendor/reasoner#low",
+  "pstack/comment-sicko/reviewer": "fixture/editor#medium",
+  "pstack/readonly/research": "fixture/reader",
+};
+const allowedSkills = ["poteto-mode", "deslop"];
+const userSkill = "USER-OWNED POTETO MODE";
+const attachment = "Regression test attachment";
+const password = randomUUID();
+const seats = [
+  { model: "fixture/vendor/reasoner-fast#heavy", target: "medium" },
+  { model: "auto", target: "low" },
+  { model: "fixture/vendor/reasoner-fast#deep" },
+  { model: "fixture/vendor/reasoner-fast#deep", target: "high" },
+  { model: "fixture/vendor/reasoner-fast#missing" },
+  { model: "fixture/disabled" },
+];
+let scratch;
+let stopServer;
+let origin;
+
+before(async () => {
+  scratch = await mkdtemp(join(await realpath(tmpdir()), "pstack-opencode-test-"));
+  const manifest = JSON.parse(await readFile(new URL("package.json", pkg), "utf8"));
+  const entry = new URL(manifest.exports["."], pkg);
+  const plugin = join(scratch, "adapter-test");
+  await mkdir(plugin);
+  await writeFile(
+    join(plugin, "package.json"),
+    JSON.stringify({ name: "pstack-adapter-test", version: "0.0.0", type: "module", exports: { ".": "./server.mjs" } }),
+  );
+
+  await writeFile(
+    join(plugin, "server.mjs"),
+    `import adapter from ${JSON.stringify(entry.href)};
+export default {
+  id: adapter.id,
+  async setup(ctx) {
+    let reloaded = false;
+    await ctx.command.transform((editor) => {
+      editor.add({ name: "poteto-mode", description: "User command", execute: async () => {} });
+      editor.add({ name: "test-replay", execute: async () => {
+        reloaded = true;
+        await ctx.command.reload();
+      } });
+      editor.add({ name: "test-model-plan", execute: async ({ sessionID }) => {
+        const tool = (await ctx.tool.list()).find(({ id }) => id === "pstack_model_plan");
+        const result = await tool.execute({ seats: ${JSON.stringify(seats)} }, {
+          sessionID, agent: "build", id: "test-call", messageID: "msg_test",
+        });
+        await ctx.session.prompt({ sessionID, text: result.content, resume: false });
+      } });
+      if (reloaded) editor.add({ name: "why", description: "Late command", execute: async () => {} });
+    });
+    return adapter.setup({
+      ...ctx,
+      session: {
+        ...ctx.session,
+        prompt: (input) => ctx.session.prompt({ ...input, resume: false }),
+      },
+    });
+  },
+};`,
+  );
+  await Promise.all([
+    fixture("defaults", { package: plugin, options: { roleSeats: Object.keys(roleModels) } }),
+    fixture("namespaced", {
+      package: plugin,
+      options: {
+        bareAliases: false,
+        readonlySkills: allowedSkills,
+        roleSeats: Object.keys(roleModels),
+      },
+    }),
+    fixture("worktree", { package: plugin, options: { roleSeats: Object.keys(roleModels) } }),
+  ]);
+  const source = join(scratch, "worktree");
+  await writeFile(join(scratch, "gitconfig"), "");
+  git(source, "init", "-b", "main");
+  git(source, "add", ".");
+  git(source, "commit", "-m", "fixture base");
+  git(source, "branch", "fixture-base");
+  await writeFile(join(source, "sample file.txt"), "Different main branch content");
+  git(source, "commit", "-am", "fixture main");
+
+  const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+    cwd: scratch,
+    env: {
+      PATH: process.env.PATH,
+      HOME: scratch,
+      OPENCODE_TEST_HOME: scratch,
+      XDG_CONFIG_HOME: join(scratch, "config"),
+      XDG_CACHE_HOME: join(scratch, "cache"),
+      XDG_DATA_HOME: join(scratch, "data"),
+      XDG_STATE_HOME: join(scratch, "state"),
+      GIT_CONFIG_GLOBAL: join(scratch, "gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      OPENCODE_DISABLE_FREE_MODELS: "1",
+      OPENCODE_PASSWORD: password,
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const stopped = new Promise((resolve) => child.once("close", resolve));
+  stopServer = async () => {
+    child.kill("SIGKILL");
+    await stopped;
+  };
+  origin = await new Promise((resolve, reject) => {
+    const output = createInterface({ input: child.stdout });
+    const timer = setTimeout(() => reject(new Error("Timed out starting the private OpenCode server")), 15_000);
+    output.on("line", (line) => {
+      const url = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+      if (url) {
+        clearTimeout(timer);
+        resolve(url);
+      }
+    });
+    child.once("error", reject);
+    child.once("close", (code) => reject(new Error(`Private OpenCode server exited with code ${code}`)));
+    output.once("close", () => clearTimeout(timer));
+  });
+});
+
+after(async () => {
+  await stopServer?.();
+  if (scratch) await rm(scratch, { recursive: true, force: true });
+});
+
+function git(directory, ...args) {
+  return execFileSync(
+    "git",
+    ["-C", directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: join(scratch, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" },
+    },
+  ).trim();
+}
+
+async function fixture(name, plugin) {
+  const directory = join(scratch, name);
+  const skillDirectory = join(directory, ".opencode", "skills", "poteto-mode");
+  await mkdir(skillDirectory, { recursive: true });
+  await Promise.all([
+    writeFile(
+      join(skillDirectory, "SKILL.md"),
+      `---\nname: poteto-mode\ndescription: User override\n---\n${userSkill}\n`,
+    ),
+    writeFile(join(directory, "sample file.txt"), attachment),
+    writeFile(
+      join(directory, "opencode.json"),
+      JSON.stringify({
+        update: "disable",
+        plugins: [plugin],
+        agents: Object.fromEntries(Object.entries(roleModels).map(([id, model]) => [id, { model }])),
+        providers: {
+          fixture: {
+            package: "@opencode/ai/providers/openai-compatible",
+            settings: { baseURL: "http://127.0.0.1:9/v1" },
+            models: {
+              "vendor/reasoner-fast": {
+                variants: [
+                  { id: "light", settings: { reasoningEffort: "low" } },
+                  { id: "heavy", settings: { reasoningEffort: "high" } },
+                  { id: "deep", settings: {} },
+                ],
+              },
+              disabled: { disabled: true },
+            },
+          },
+        },
+      }),
+    ),
+  ]);
+}
+
+async function location(name) {
+  const directory = join(scratch, name);
+  const api = async (path, body) => {
+    const url = new URL(`/api/${path}`, origin);
+    url.searchParams.set("location[directory]", directory);
+    const response = await fetch(url, {
+      method: body ? "POST" : "GET",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
+        "Content-Type": "application/json",
+      },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await response.text();
+    assert.ok(response.ok, `${path}: HTTP ${response.status} ${text}`);
+    if (!text) return undefined;
+    const result = JSON.parse(text);
+    return result.data ?? result;
+  };
+  const session = (agent, options) => api("session", { agent, location: { directory }, ...options });
+  const create = await session();
+  for (let i = 0; i < 120; i++) {
+    const plugin = (await api("plugin")).find(({ id }) => id === "pstack");
+    if (plugin?.state.status === "active")
+      return { api, session, id: create.id, projectID: create.projectID, directory };
+    if (plugin?.state.status === "failed") assert.fail(`pstack failed to load: ${JSON.stringify(plugin.state)}`);
+    await delay(100);
+  }
+  assert.fail("The pstack plugin did not become active");
+}
+
+test("default aliases respect the setup snapshot, and commands forward the user skill and attachments", async () => {
+  const { api, id, directory } = await location("defaults");
+  const commands = async () => new Map((await api("command")).map(({ name, description }) => [name, description]));
+  const initial = await commands();
+  assert.equal(initial.get("poteto-mode"), "User command");
+  assert.ok(initial.has("why") && initial.has("pstack:why"));
+  assert.equal(initial.get("why"), initial.get("pstack:why"));
+  await api(`session/${id}/command`, { name: "test-replay", text: "" });
+  const replayed = await commands();
+  assert.equal(replayed.get("poteto-mode"), "User command");
+  assert.equal(replayed.get("why"), initial.get("why"));
+
+  const uri = pathToFileURL(join(directory, "sample file.txt")).href;
+  await api(`session/${id}/command`, {
+    name: "pstack:poteto-mode",
+    text: "Review these changes",
+    delivery: "queue",
+    files: [{ uri }],
+    agents: [{ name: "build" }],
+    skills: [{ id: "deslop" }],
+  });
+  await api(`session/${id}/command`, { name: "why", text: "", skills: [{ id: "why" }] });
+  const [forwarded, fallback] = await api(`session/${id}/inbox`);
+  assert.equal(forwarded.sessionID, id);
+  assert.equal(forwarded.delivery, "queue");
+  assert.equal(forwarded.payload.text, "Review these changes");
+  assert.equal(forwarded.payload.agents[0].name, "build");
+  assert.equal(Buffer.from(forwarded.payload.files[0].data, "base64").toString(), attachment);
+  assert.deepEqual(forwarded.payload.skills.map(({ id }) => id).sort(), ["deslop", "poteto-mode"]);
+  assert.ok(forwarded.payload.skills.find(({ id }) => id === "poteto-mode").text.includes(userSkill));
+  assert.equal(fallback.payload.text, "Follow the why skill.");
+  assert.deepEqual(
+    fallback.payload.skills.map(({ id }) => id),
+    ["why"],
+  );
+});
+
+test("bareAliases: false registers only namespaced commands and leaves the bare names to others", async () => {
+  const { api, id } = await location("namespaced");
+  const commands = await api("command");
+  assert.equal(commands.find(({ name }) => name === "poteto-mode")?.description, "User command");
+  const names = new Set(commands.map(({ name }) => name));
+  assert.ok(names.has("pstack:poteto-mode"));
+  const bundledAliases = [...names].filter((name) => name.startsWith("pstack:")).map((name) => name.slice(7));
+  assert.deepEqual(
+    bundledAliases.filter((name) => names.has(name)),
+    ["poteto-mode"],
+  );
+  await api(`session/${id}/command`, { name: "test-replay", text: "" });
+  assert.equal((await api("command")).find(({ name }) => name === "why")?.description, "Late command");
+});
+
+test("native role seats inherit templates and keep their configured models", async () => {
+  const { api } = await location("namespaced");
+  const agents = new Map((await api("agent")).map((agent) => [agent.id, agent]));
+  for (const [id, reference] of Object.entries(roleModels)) {
+    const agent = agents.get(id);
+    const template = agents.get(id.slice(0, id.lastIndexOf("/")));
+    assert.ok(agent, `No configured agent ${id}`);
+    assert.ok(template, `No template for ${id}`);
+    assert.equal(template.mode, "subagent", template.id);
+    assert.equal(template.model, undefined, template.id);
+    assert.ok(template.system, `No template prompt for ${id}`);
+    assert.equal(agent.mode, "subagent", id);
+    assert.equal(agent.system, template.system, id);
+    assert.deepEqual(agent.permissions, template.permissions, id);
+    const [model, variant] = reference.split("#");
+    const [providerID, ...modelID] = model.split("/");
+    assert.deepEqual(agent.model, { providerID, id: modelID.join("/"), ...(variant ? { variant } : {}) }, id);
+  }
+});
+
+test("OpenCode enforces the readonly allowlist and denies bootstrap actions without disabling Comment Sicko edits", async () => {
+  const { api, session } = await location("namespaced");
+  const agents = new Map((await api("agent")).map((agent) => [agent.id, agent]));
+  const bootstrap = agents.get("pstack/bootstrap");
+  assert.ok(bootstrap, "No pstack/bootstrap agent");
+  assert.equal(bootstrap.mode, "subagent");
+  assert.match(bootstrap.description, /\bidle\b/i);
+  assert.match(bootstrap.system, /\bready\b.*\bstop\b/i);
+
+  const reads = { read: "sample file.txt", glob: "**/*.txt", grep: "sample" };
+  const blocked = {
+    edit: "sample file.txt",
+    shell: "echo fixture",
+    execute: "*",
+    subagent: "pstack/poteto-agent",
+    question: "*",
+    external_directory: "/outside",
+    pstack_fixture_mutator: "*",
+  };
+  async function permission(agent, cases) {
+    const { id } = await session(agent);
+    await Promise.all(
+      cases.map(async ([action, resource, effect]) => {
+        const result = await api(`session/${id}/permission`, { action, resources: [resource] });
+        assert.equal(result.effect, effect, `${agent}: ${action} ${resource}`);
+      }),
+    );
+  }
+  const cases = (actions, effect) => Object.entries(actions).map(([action, resource]) => [action, resource, effect]);
+  const readonly = [
+    ...cases(reads, "allow"),
+    ...cases(blocked, "deny"),
+    ...allowedSkills.map((skill) => ["skill", skill, "allow"]),
+    ["skill", "no-comments", "deny"],
+    ["read", "project.env", "ask"],
+  ];
+  await Promise.all([
+    permission("pstack/readonly", readonly),
+    permission("pstack/readonly/research", readonly),
+    permission("pstack/bootstrap", [...cases({ ...reads, ...blocked }, "deny"), ["skill", "poteto-mode", "deny"]]),
+    permission("pstack/comment-sicko", [["edit", "sample file.txt", "allow"]]),
+  ]);
+  for (const agent of ["pstack/readonly/research", "pstack/bootstrap"]) {
+    const { id } = await session(agent, { permissions: [{ action: "*", resource: "*", effect: "allow" }] });
+    assert.equal(
+      (await api(`session/${id}/permission`, { action: "shell", resources: ["echo fixture"] })).effect,
+      "deny",
+    );
+  }
+  const defaults = await location("defaults");
+  const { id } = await defaults.session("pstack/readonly");
+  const result = await defaults.api(`session/${id}/permission`, { action: "skill", resources: ["poteto-mode"] });
+  assert.equal(result.effect, "deny", "Skills require explicit opt-in");
+});
+
+test("model planning keeps exact model IDs and refuses to rank an unknown variant", async () => {
+  const { api, id } = await location("defaults");
+  await api(`session/${id}/command`, { name: "test-model-plan", text: "" });
+  const [message] = await api(`session/${id}/inbox`);
+  const plan = JSON.parse(message.payload.text);
+  assert.deepEqual(plan.slice(0, 3), [
+    { model: "fixture/vendor/reasoner-fast#light" },
+    { model: "auto" },
+    { model: "fixture/vendor/reasoner-fast#deep" },
+  ]);
+  for (const [index, message] of [
+    [3, /confirm.*effort/i],
+    [4, /variant.*unavailable/i],
+    [5, /model.*unavailable/i],
+  ]) {
+    assert.equal(plan[index].model, seats[index].model);
+    assert.match(plan[index].issue, message);
+  }
+});
+
+test("the bootstrap child moves to the requested base before admitting implementation", async () => {
+  const { api, id, directory, projectID, session } = await location("worktree");
+  const worktree = await api("worktree", { projectID, from: directory, name: "handoff", branch: "fixture-base" });
+  assert.equal(git(worktree.directory, "rev-parse", "HEAD"), git(directory, "rev-parse", "fixture-base"));
+  assert.notEqual(git(worktree.directory, "rev-parse", "HEAD"), git(directory, "rev-parse", "HEAD"));
+
+  const child = await session("pstack/bootstrap", { parentID: id, location: { directory: worktree.directory } });
+  assert.equal(child.location.directory, directory);
+  assert.deepEqual(await api(`session/${child.id}/inbox`), []);
+  await api(`session/${child.id}/move`, { directory: worktree.directory });
+  const moved = await api(`session/${child.id}`);
+  assert.equal(moved.location.directory, worktree.directory);
+  assert.equal(moved.parentID, id);
+
+  const uri = pathToFileURL(join(worktree.directory, "sample file.txt")).href;
+  const prompt = await api(`session/${child.id}/prompt`, {
+    text: "Implement only here",
+    files: [{ uri }],
+    resume: false,
+  });
+  assert.equal(Buffer.from(prompt.payload.files[0].data, "base64").toString(), attachment);
+  assert.equal((await api(`session/${id}`)).location.directory, directory);
+  assert.equal(git(directory, "status", "--porcelain"), "");
+});
