@@ -1,0 +1,112 @@
+import { execFile } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+
+const check = join(dirname(fileURLToPath(import.meta.url)), "check-readiness.mjs");
+const scratch = mkdtempSync(join(tmpdir(), "pstack-readiness-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const builtin = { id: "opencode.agent", source: { type: "builtin" }, state: { status: "active" } };
+const pstack = (state) => ({ id: "pstack", source: { type: "local", path: "/p" }, state });
+const failedLoad = { source: { type: "local", path: "/bad" }, state: { status: "failed", error: "Plugin failed to load" } };
+
+let fakes = 0;
+// A fake `opencode` that answers each `api plugin.list` call with the next scripted reply and logs its arguments.
+function fake(replies) {
+  const dir = join(scratch, String(fakes++));
+  const bin = join(dir, "opencode");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "replies.json"), JSON.stringify(replies));
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+const dir = ${JSON.stringify(dir)};
+fs.appendFileSync(path.join(dir, "calls.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
+const replies = JSON.parse(fs.readFileSync(path.join(dir, "replies.json"), "utf8"));
+const n = fs.readFileSync(path.join(dir, "calls.log"), "utf8").trim().split("\\n").length;
+const r = replies[Math.min(n, replies.length) - 1];
+if (r.exit) { process.stderr.write(r.stderr ?? "boom\\n"); process.exit(r.exit); }
+process.stdout.write(typeof r === "string" ? r : JSON.stringify({ location: { directory: "/x" }, data: r }));
+`,
+  );
+  chmodSync(bin, 0o755);
+  return { bin, calls: () => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) };
+}
+
+function run(bin, args = []) {
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [check, "--directory", "/proj", "--interval", "10", ...args],
+      { env: { ...process.env, OPENCODE_BIN: bin }, timeout: 20_000 },
+      (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr }),
+    );
+  });
+}
+
+test("waits through the empty first answer for the location, then reports active", async () => {
+  const f = fake([[], [builtin, pstack({ status: "active" })]]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /pstack is active/);
+  const calls = f.calls();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].slice(0, 2), ["api", "plugin.list"]);
+  assert.ok(calls[0].includes("location[directory]=/proj"), "query is scoped to the location");
+});
+
+test("passes --server through to opencode", async () => {
+  const f = fake([[builtin, pstack({ status: "active" })]]);
+  const r = await run(f.bin, ["--server", "http://127.0.0.1:9"]);
+  assert.equal(r.code, 0, r.stderr);
+  const call = f.calls()[0];
+  assert.equal(call[call.indexOf("--server") + 1], "http://127.0.0.1:9");
+});
+
+test("reports a missing plugin after the bounded wait", async () => {
+  const f = fake([[], [builtin]]);
+  const r = await run(f.bin, ["--timeout", "300"]);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /pstack is not installed for \/proj/);
+});
+
+test("reports a location that never loads as a timeout, not as missing", async () => {
+  const f = fake([[]]);
+  const r = await run(f.bin, ["--timeout", "300"]);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /did not load plugins for \/proj within 300 ms/);
+});
+
+test("reports a plugin that failed to load, with its source", async () => {
+  const f = fake([[builtin, failedLoad]]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /failed: Plugin failed to load \(\/bad\)/);
+});
+
+test("reports duplicate pstack entries even when one is active", async () => {
+  const f = fake([[builtin, pstack({ status: "active" }), pstack({ status: "failed", error: "Duplicate plugin ID: pstack" })]]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Duplicate plugin ID: pstack/);
+});
+
+test("reports a missing opencode binary", async () => {
+  const r = await run(join(scratch, "no-such-opencode"));
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /could not run/);
+});
+
+test("reports opencode errors and unparseable output", async () => {
+  const failed = await run(fake([{ exit: 3, stderr: "connection refused\n" }]).bin);
+  assert.equal(failed.code, 2);
+  assert.match(failed.stderr, /connection refused/);
+  const garbled = await run(fake(["not json"]).bin);
+  assert.equal(garbled.code, 2);
+  assert.match(garbled.stderr, /unexpected output/);
+});
