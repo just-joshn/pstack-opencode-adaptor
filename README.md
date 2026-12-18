@@ -68,4 +68,6 @@ npm run test:skills
 
 `npm run test:adapter` requires OpenCode on `PATH` and starts an isolated server with a loopback model provider. `npm run test:helpers` requires Git, Bash and `jq`.
 
+To check Sharpen against a live model, run `PSTACK_SHARPEN_MODEL='provider/model#variant' node --test scripts/test-sharpen.mjs` with a model you have configured. This optional test uses your OpenCode data directory for authentication and session history. It sends two prompts about a temporary cart module and may incur provider charges.
+
 `npm run check` checks formatting with Oxfmt, runs type-aware linting with Oxlint, and type-checks the plugin with TypeScript. Run `npm run format` to apply formatting. The checks cover repository-owned code and skip the bundled upstream skills. The [Oxc editor integrations](https://oxc.rs/docs/guide/usage/linter/editors.html) read the same configuration from the repository root.
