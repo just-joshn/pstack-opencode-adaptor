@@ -182,17 +182,22 @@ test("a clean merged worktree with no sessions is safe", () => {
   assert.equal(r.BUCKET, "safe");
 });
 
-for (const [name, setup] of [
-  ["opencode is missing", () => {}],
-  ["the session query fails", (fx, wt) => stubOpencode(fx, { [wt]: "fail" })],
-  ["the session query returns invalid JSON", (fx, wt) => stubOpencode(fx, { [wt]: "not json" })],
-  ["the session query lacks a data array", (fx, wt) => stubOpencode(fx, { [wt]: "{}" })],
-  [
-    "an empty page still has a next cursor",
-    (fx, wt) => stubOpencode(fx, { [wt]: { data: [], cursor: { previous: null, next: "abc" } } }),
-  ],
-  ["a session has no usable time", (fx, wt) => stubOpencode(fx, { [wt]: page({ id: "ses_x", time: {} }) })],
-]) {
+/** @type {{ name: string, setup: (fx: ReturnType<typeof fixture>, wt: string) => void }[]} */
+const UNKNOWN_CASES = [
+  { name: "opencode is missing", setup: () => {} },
+  { name: "the session query fails", setup: (fx, wt) => stubOpencode(fx, { [wt]: "fail" }) },
+  { name: "the session query returns invalid JSON", setup: (fx, wt) => stubOpencode(fx, { [wt]: "not json" }) },
+  { name: "the session query lacks a data array", setup: (fx, wt) => stubOpencode(fx, { [wt]: "{}" }) },
+  {
+    name: "an empty page still has a next cursor",
+    setup: (fx, wt) => stubOpencode(fx, { [wt]: { data: [], cursor: { previous: null, next: "abc" } } }),
+  },
+  {
+    name: "a session has no usable time",
+    setup: (fx, wt) => stubOpencode(fx, { [wt]: page({ id: "ses_x", time: {} }) }),
+  },
+];
+for (const { name, setup } of UNKNOWN_CASES) {
   test(`session evidence is unknown, never safe, when ${name}`, () => {
     const fx = fixture();
     const wt = join(fx.dir, "unknown-wt");

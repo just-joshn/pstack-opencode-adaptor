@@ -40,6 +40,10 @@ Cursor uses \`pstack/\` directly, and OpenCode installs \`${TREE}/\`. The tree l
 After editing the generator or hand-written files, run \`${COMMAND}\` from the repository root and commit the result.
 `;
 
+// Hand-written OpenCode replacements for upstream files. Upstream must still ship each one, so a rename or removal upstream fails loudly.
+// The worktree audit reads OpenCode sessions instead of Cursor transcripts and parses Git output NUL-delimited, and its playbook matches.
+const OVERRIDES = ["skills/poteto-mode/scripts/worktree-audit.sh", "skills/poteto-mode/playbooks/worktree-cleanup.md"];
+
 // List every hand-written file in harness/pstack/opencode/ so the generator reads them in place and never rewrites them.
 const HAND_WRITTEN = [
   "package.json",
@@ -54,6 +58,7 @@ const HAND_WRITTEN = [
   "skills/control-cli/SKILL.md",
   "skills/control-ui/SKILL.md",
   "skills/verify-this/SKILL.md",
+  ...OVERRIDES,
 ];
 const HAND_WRITTEN_SET = new Set(HAND_WRITTEN);
 
@@ -210,9 +215,14 @@ try {
   const SKILLS = join(PSTACK, "skills");
   const TREE_DIR = join(OUT, TREE);
 
-  // Fail if upstream adds any path owned by HAND_WRITTEN or if a hand-written file is missing.
+  // Fail if upstream adds a non-override HAND_WRITTEN path, drops an override, or a hand-written file is missing.
   for (const rel of HAND_WRITTEN) {
-    if (existsSync(join(PSTACK, rel))) {
+    const override = OVERRIDES.includes(rel);
+    if (override && !existsSync(join(PSTACK, rel))) {
+      console.log(`FAIL upstream pstack/${rel} is gone; remove its OpenCode override`);
+      process.exit(1);
+    }
+    if (!override && existsSync(join(PSTACK, rel))) {
       console.log(`FAIL upstream pstack/${rel} conflicts with hand-written file`);
       process.exit(1);
     }
@@ -222,9 +232,11 @@ try {
     }
   }
 
-  // Copy the hand-written OpenCode adapter into the temporary upstream tree before building.
-  mkdirSync(dirname(join(PSTACK, ADAPTER)), { recursive: true });
-  copyFileSync(join(TREE_DIR, ADAPTER), join(PSTACK, ADAPTER));
+  // Copy the hand-written OpenCode adapter and overrides into the temporary upstream tree before building.
+  for (const rel of [ADAPTER, ...OVERRIDES]) {
+    mkdirSync(dirname(join(PSTACK, rel)), { recursive: true });
+    copyFileSync(join(TREE_DIR, rel), join(PSTACK, rel));
+  }
 
   const skills = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
 
