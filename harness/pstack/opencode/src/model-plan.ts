@@ -41,8 +41,9 @@ function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
       issue: "Confirm the selected variant's effort before changing its budget.",
     }
   }
+  const ceiling = rank(target)
   const eligible = ranked
-    .filter(({ effort }) => effort >= 0 && effort <= rank(target))
+    .filter(({ effort }) => effort >= 0 && effort <= ceiling)
     .sort((a, b) => b.effort - a.effort)
   const highest = eligible[0]
   if (!highest)

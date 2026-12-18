@@ -1,7 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import { Plugin, Skill } from "@opencode/plugin"
-import type { Agent } from "@opencode/plugin"
+import { type Agent, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
 
@@ -12,10 +11,13 @@ const bootstrap = "pstack/bootstrap"
 const readonlyAgent = "pstack/readonly"
 const denyAll = { action: "*", resource: "*", effect: "deny" } as const
 const readonlyActions = ["read", "glob", "grep"]
-const seatID = /^(pstack\/(?:poteto-agent|comment-sicko|readonly))\/([a-z0-9]+(?:-[a-z0-9]+)*)$/
+const seatID = /^(pstack\/[^/]+)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/
 
-type AgentProfile = Required<Pick<Agent.Info, "description" | "system">> &
-  Partial<Pick<Agent.Info, "permissions">>
+type AgentProfile = {
+  description: string
+  system: string
+  permissions?: Agent.Info["permissions"]
+}
 
 async function readMarkdown(file: URL) {
   const source = await readFile(file, "utf8")
@@ -132,28 +134,22 @@ export default Plugin.define({
       const match = seatID.exec(id)
       if (!match) continue
       const [, profile, seat] = match
+      if (profile === bootstrap) continue
       const template = profiles.get(profile)
-      if (template)
-        profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
+      if (!template) continue
+      profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
     }
-    const permits = (
-      agent: string | undefined,
-      action: string,
-      resources: readonly string[] = skillIDs,
-    ) => {
+    const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
       if (agent === bootstrap) return false
-      if (
-        agent === readonlyAgent ||
-        (agent?.startsWith(`${readonlyAgent}/`) && profiles.has(agent))
-      ) {
-        return (
-          readonlyActions.includes(action) ||
-          (action === "skill" &&
-            resources.length > 0 &&
-            resources.every((id) => skillIDs.includes(id)))
-        )
-      }
-      return true
+      const readOnly =
+        agent === readonlyAgent || (agent?.startsWith(`${readonlyAgent}/`) && profiles.has(agent))
+      return (
+        !readOnly ||
+        readonlyActions.includes(action) ||
+        (action === "skill" &&
+          resources.length > 0 &&
+          resources.every((id) => skillIDs.includes(id)))
+      )
     }
     await ctx.agent.transform((editor) => {
       for (const [id, profile] of profiles) {
@@ -167,7 +163,7 @@ export default Plugin.define({
     })
     await ctx.session.hook("context", (event) => {
       for (const tool of Object.keys(event.tools)) {
-        if (!permits(event.agent, tool)) delete event.tools[tool]
+        if (!permits(event.agent, tool, skillIDs)) delete event.tools[tool]
       }
     })
     await ctx.permission.hook("evaluate", async (event) => {

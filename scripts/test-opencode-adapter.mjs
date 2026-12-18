@@ -75,17 +75,14 @@ export default {
   },
 };`,
   );
+  const pluginConfig = { package: plugin, options: { roleSeats: Object.keys(roleModels) } };
   await Promise.all([
-    fixture("defaults", { package: plugin, options: { roleSeats: Object.keys(roleModels) } }),
+    fixture("defaults", pluginConfig),
     fixture("namespaced", {
-      package: plugin,
-      options: {
-        bareAliases: false,
-        readonlySkills: allowedSkills,
-        roleSeats: Object.keys(roleModels),
-      },
+      ...pluginConfig,
+      options: { ...pluginConfig.options, bareAliases: false, readonlySkills: allowedSkills },
     }),
-    fixture("worktree", { package: plugin, options: { roleSeats: Object.keys(roleModels) } }),
+    fixture("worktree", pluginConfig),
   ]);
   const source = join(scratch, "worktree");
   await writeFile(join(scratch, "gitconfig"), "");
