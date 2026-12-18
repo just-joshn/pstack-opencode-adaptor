@@ -119,6 +119,10 @@ export default {
       ...pluginConfig,
       options: { ...pluginConfig.options, bareAliases: false, readonlySkills: allowedSkills },
     }),
+    fixture("invalid-aliases", {
+      ...pluginConfig,
+      options: { ...pluginConfig.options, bareAliases: "false", readonlySkills: allowedSkills },
+    }),
     fixture("worktree", pluginConfig),
     fixture("override", pluginConfig),
   ]);
@@ -419,6 +423,29 @@ test("setup refuses to publish a restricted Arena runner or a malformed plugin e
   }
 });
 
+test("setup refuses a non-boolean bareAliases but still repairs legacy reviewers", async () => {
+  const file = join(scratch, "invalid-aliases.json");
+  const options = { bareAliases: "false", roleSeats: [reader] };
+  const text = JSON.stringify({ plugins: [{ package: target, options }] });
+  await writeFile(file, text);
+  for (const action of ["--preview", "--apply"]) {
+    assert.throws(
+      () => setup(file, plan, action),
+      ({ stderr }) => /pstack.*options\.bareAliases.*boolean/.test(stderr),
+    );
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+  const other = { model: "fixture/reader", mode: "subagent" };
+  await writeFile(
+    file,
+    JSON.stringify({ plugins: [{ package: target, options }], agents: { [reader]: other, other } }),
+  );
+  setup(file, {}, "--repair");
+  const repaired = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(repaired.agents, { other });
+  assert.deepEqual(repaired.plugins[0].options.readonlyAgents[reader], other);
+});
+
 test("a migrated reviewer cannot write on cold start, disable, broken install or restore", async () => {
   const name = "migration";
   await fixture(
@@ -527,6 +554,20 @@ test("bareAliases: false registers only namespaced commands and leaves the bare 
   );
   await api(`session/${id}/command`, { name: "test-replay", text: "" });
   assert.equal((await api("command")).find(({ name }) => name === "why")?.description, "Late command");
+});
+
+test("a non-boolean bareAliases keeps aliases off, names the problem, and keeps seat protections", async () => {
+  const { api, id, session } = await location("invalid-aliases");
+  const commands = new Map((await api("command")).map(({ name, description }) => [name, description]));
+  assert.equal(commands.get("poteto-mode"), "User command");
+  assert.ok(commands.has("pstack:why"));
+  assert.equal(commands.has("why"), false);
+  assert.match(commands.get("pstack:why"), /pstack.*options\.bareAliases.*boolean/);
+  await api(`session/${id}/command`, { name: "test-replay", text: "" });
+  assert.equal((await api("command")).find(({ name }) => name === "why")?.description, "Late command");
+  const child = await session(reader);
+  const edit = await api(`session/${child.id}/permission`, { action: "edit", resources: ["sample file.txt"] });
+  assert.equal(edit.effect, "deny");
 });
 
 test("native role seats inherit templates and keep their configured models", async () => {
