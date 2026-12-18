@@ -292,7 +292,7 @@ const plan = {
     "arena runners": [runner, runner],
     "arena cross-judge pool": [reader],
     "swarm workers": [runner],
-    "interrogate reviewers": [reader],
+    "interrogate reviewers": [runner, "auto"],
   },
   models: { [reader]: "fixture/reader", [runner]: "fixture/reader" },
 };
@@ -307,6 +307,7 @@ test("setup validates the whole change before publishing JSONC and keeps reruns 
   assert.equal(await readFile(file, "utf8"), original);
   for (const invalid of [
     { ...plan, roles: { ...plan.roles, "arena runners": [reader] } },
+    { ...plan, roles: { ...plan.roles, "interrogate reviewers": [reader] } },
     { ...plan, models: { [runner]: "invalid" } },
   ]) {
     assert.throws(() => setup(file, invalid));
@@ -414,17 +415,42 @@ test("repair follows OpenCode's ordered plugin controls for the pstack ID", asyn
   }
 });
 
-test("setup refuses to publish a restricted Arena runner or a malformed plugin entry", async () => {
+test("setup rejects panel members without the tools their role needs", async () => {
   const file = join(scratch, "restricted.json");
-  for (const original of [
-    { plugins: [target], agents: { [runner]: { permissions: [{ action: "edit", resource: "*", effect: "deny" }] } } },
-    { plugins: [{ package: target, spec: target }] },
+  const deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
+  const restricted = (...permissions) => ({ plugins: [target], agents: { [runner]: { permissions } } });
+  const roles = (role, ids) => ({ ...plan, roles: { ...plan.roles, [role]: ids } });
+  for (const [original, input = plan] of [
+    [restricted(deny("edit"))],
+    [restricted(deny("edit", "**"))],
+    [restricted(deny("*", "**"))],
+    [restricted(deny("e?it"))],
+    [restricted(deny("ed*"))],
+    [restricted(deny("{env:PSTACK_DENIED_ACTION}"))],
+    [{ plugins: [target], permissions: [deny("*")] }],
+    [restricted(deny("shell"), deny("execute"))],
+    [{ plugins: [target] }, roles("arena runners", ["plan"])],
+    [{ plugins: [target] }, roles("interrogate reviewers", ["explore"])],
+    [{ plugins: [target] }, roles("interrogate reviewers", ["pstack/bootstrap"])],
+    [{ plugins: [{ package: target, spec: target }] }],
   ]) {
     const text = JSON.stringify(original);
     await writeFile(file, text);
-    assert.throws(() => setup(file, plan, "--preview"));
-    assert.throws(() => setup(file, plan));
+    const env = { PSTACK_DENIED_ACTION: "edit" };
+    assert.throws(() => setup(file, input, "--preview", env), JSON.stringify([original, input.roles]));
+    assert.throws(() => setup(file, input, "--apply", env));
     assert.equal(await readFile(file, "utf8"), text);
+  }
+  for (const [original, input = plan] of [
+    [restricted(deny("edit"), { action: "edit", resource: "src/*", effect: "allow" })],
+    [restricted(deny("edit", "secrets/*"), deny("shell"))],
+    [
+      { plugins: [target], agents: { explore: { permissions: [{ action: "*", resource: "*", effect: "allow" }] } } },
+      roles("interrogate reviewers", ["explore", "custom"]),
+    ],
+  ]) {
+    await writeFile(file, JSON.stringify(original));
+    setup(file, input, "--preview");
   }
 });
 
