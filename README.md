@@ -24,7 +24,7 @@ opencode api plugin.list --param "location[directory]=$PWD"
 
 pstack is ready when the list has a `pstack` entry with `"status":"active"`. A `"failed"` entry means the plugin did not load. Its `error` says why, for example `Duplicate plugin ID: pstack` when two `plugins` entries point to pstack.
 
-From the repository, run `node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"`. The same script ships under `scripts/` in the installed package. It waits up to 30 seconds. Exit 0 means active, 1 means missing, failed, duplicated or timed out, and 2 signals a CLI or response error. Use `--server <url>` for a private server and `--timeout <ms>` to change the deadline.
+From the repository, run `node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"`. The same script ships under `scripts/` in the installed package. It waits up to 30 seconds. Exit 0 means active with no native reviewer entries in the config documents reported by OpenCode. Exit 1 means a legacy reviewer needs repair or the plugin is missing, failed, duplicated or timed out. Exit 2 signals a CLI or response error. Use `--server <url>` for a private server and `--timeout <ms>` to change the deadline.
 
 ### Upgrade or disable safely
 

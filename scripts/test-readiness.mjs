@@ -18,7 +18,7 @@ const failedLoad = {
 };
 
 let fakes = 0;
-function fake(replies) {
+function fake(replies, config = []) {
   const dir = join(scratch, String(fakes++));
   const bin = join(dir, "opencode");
   mkdirSync(dir, { recursive: true });
@@ -31,6 +31,10 @@ const dir = ${JSON.stringify(dir)};
 fs.appendFileSync(path.join(dir, "calls.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
 const replies = JSON.parse(fs.readFileSync(path.join(dir, "replies.json"), "utf8"));
 const n = fs.readFileSync(path.join(dir, "calls.log"), "utf8").trim().split("\\n").length;
+if (process.argv.includes("config.get")) {
+  process.stdout.write(JSON.stringify(${JSON.stringify(config)}));
+  process.exit(0);
+}
 const r = replies[Math.min(n, replies.length) - 1];
 if (r.exit) { process.stderr.write(r.stderr ?? "boom\\n"); process.exit(r.exit); }
 process.stdout.write(typeof r === "string" ? r : JSON.stringify({ location: { directory: "/x" }, data: r }));
@@ -64,9 +68,25 @@ test("waits through the empty first answer for the location, then reports active
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /pstack is active/);
   const calls = f.calls();
-  assert.equal(calls.length, 2);
+  assert.equal(calls.filter((call) => call.includes("plugin.list")).length, 2);
   assert.deepEqual(calls[0].slice(0, 2), ["api", "plugin.list"]);
   assert.ok(calls[0].includes("location[directory]=/proj"), "query is scoped to the location");
+});
+
+test("legacy native reviewers in another config layer block readiness even with pstack active", async () => {
+  const f = fake(
+    [[builtin, pstack({ status: "active" })]],
+    [
+      { type: "document", path: "/global.jsonc", info: { agents: { "pstack/readonly/old": { model: "qa/test" } } } },
+      { type: "document", path: "/project.json", info: { agents: { "pstack/poteto-agent/main": {} } } },
+    ],
+  );
+  const r = await run(f.bin);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /pstack\/readonly\/old/);
+  assert.match(r.stderr, /global\.jsonc/);
+  assert.match(r.stderr, /repair/);
+  assert.ok(f.calls().some((c) => c.includes("config.get") && c.includes("location[directory]=/proj")));
 });
 
 test("passes --server through to opencode", async () => {

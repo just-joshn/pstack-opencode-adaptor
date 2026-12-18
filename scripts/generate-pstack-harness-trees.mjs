@@ -148,6 +148,12 @@ const SOURCE_REPLACEMENTS = [
     find: "await import(pathToFileURL(path.resolve(viewFile)).href)",
     replace: "await importView(viewFile)",
   },
+  {
+    path: "skills/statechart/scripts/test/cli.test.ts",
+    count: 1,
+    find: "path.relative(second, launcher)",
+    replace: "path.relative(fs.realpathSync(second), launcher)",
+  },
 ];
 
 const TERMS = [
