@@ -80,7 +80,7 @@ const INSTALL_REPLACEMENTS = [
     path: "skills/setup-pstack/SKILL.md",
     find: "Write `~/.cursor/rules/pstack-models.mdc`, an always-applied rule that sets pstack's model per role.",
     replace:
-      "In OpenCode, follow the adapter's setup-pstack section for every setup and migration. Use its bundled `src/setup.mjs` helper for preview and writes. Never hand-edit live config. Arena runners need write access. Keep read-only reviewers in the plugin options. The Cursor steps below supply defaults only.",
+      "In OpenCode, follow the adapter's setup-pstack section for every setup and migration. Use its bundled `src/setup.mjs` helper for preview and writes. Never hand-edit live config. Arena runners need write access. Interrogate reviewers must write and run reproductions. Keep Arena cross-judges read-only. The Cursor steps below supply defaults only.",
   },
   {
     path: "README.md",

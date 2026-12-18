@@ -55,10 +55,11 @@ function config(text) {
     node.children?.forEach(checkKeys)
   }
   checkKeys(tree)
-  const data = getNodeValue(tree)
-  if (!Schema.is(Schema.toEncoded(Config.Info))(expanded(data)))
+  const raw = getNodeValue(tree)
+  const effective = expanded(raw)
+  if (!Schema.is(Schema.toEncoded(Config.Info))(effective))
     throw new Error("Invalid OpenCode configuration")
-  return data
+  return { raw, effective }
 }
 
 function read(path) {
@@ -80,13 +81,43 @@ function replace(path, before, after) {
   }
 }
 
-function checkRunner(id, agent, permissions = []) {
-  const rules = [...permissions, ...(agent?.permissions ?? [])]
-  const edit = rules.findLast(
-    ({ action, resource }) => (action === "*" || action === "edit") && resource === "*",
-  )
-  if (isReviewer(id) || id === "pstack/bootstrap" || agent?.disabled || edit?.effect === "deny") {
-    throw new Error(`Arena runners must produce files. Choose a write-capable agent for ${id}.`)
+const builtins = {
+  plan: [{ action: "edit", resource: "*", effect: "deny" }],
+  explore: [
+    { action: "edit", resource: "*", effect: "deny" },
+    { action: "execute", resource: "*", effect: "deny" },
+  ],
+}
+const needs = {
+  "arena runners": [["edit"]],
+  "interrogate reviewers": [["edit"], ["shell", "execute"]],
+}
+
+const wildcard = (pattern, value) =>
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*+/g, ".*")
+      .replaceAll("?", ".")}$`,
+    process.platform === "win32" ? "i" : "",
+  ).test(value)
+
+function checkCapable(role, id, agent, permissions = []) {
+  const defaults = Object.hasOwn(builtins, id) ? builtins[id] : []
+  const rules = [...defaults, ...permissions, ...(agent?.permissions ?? [])]
+  const denied = (action) => {
+    const matching = rules.filter((rule) => wildcard(rule.action, action))
+    const last = matching.findLastIndex(({ resource }) => /^\*+$/.test(resource))
+    return last >= 0 && matching.slice(last).every(({ effect }) => effect === "deny")
+  }
+  if (
+    isReviewer(id) ||
+    id === "pstack/bootstrap" ||
+    agent?.disabled ||
+    needs[role].some((actions) => actions.every(denied))
+  ) {
+    const allowed = needs[role].map((actions) => actions.join(" or ")).join(" and ")
+    throw new Error(`${id} cannot serve ${role}. Choose an agent allowed to ${allowed}.`)
   }
 }
 
@@ -97,14 +128,15 @@ function setup() {
   }
   const before = read(file)
   if (!before) throw new Error("Install pstack before configuring seats.")
-  const current = config(before)
+  const { raw: current, effective } = config(before)
   const plugins = current.plugins ?? []
   Schema.decodeUnknownSync(ConfigPlugin.Plugins, strict)(plugins)
   const matches = plugins.flatMap((p, i) =>
     (typeof p === "string" ? p : p.package) === target ? [i] : [],
   )
   const index = matches[0]
-  const control = expanded(plugins.slice(index + 1))
+  const control = effective.plugins
+    ?.slice(index + 1)
     .map((p) => (typeof p === "string" ? p : p.package))
     .findLast((name) => /^-?(?:pstack|\*)$/.test(name))
   if (matches.length !== 1 || control?.startsWith("-")) {
@@ -112,7 +144,8 @@ function setup() {
   }
   const entry = plugins[index]
   const options = typeof entry === "string" ? {} : (entry.options ?? {})
-  if (!Schema.is(optionsSchema)(expanded(options))) throw new Error("Invalid pstack options")
+  if (!Schema.is(optionsSchema)(effective.plugins[index].options ?? {}))
+    throw new Error("Invalid pstack options")
   const registered = new Set(options.roleSeats)
   const reviewers = { ...options.readonlyAgents }
   const native = current.agents ?? {}
@@ -148,7 +181,7 @@ function setup() {
       if (!ids?.length) throw new Error(`Missing choices for ${role}`)
       for (const id of ids) {
         if (!/^[\w./-]+$/.test(id)) throw new Error(`Invalid agent for ${role}`)
-        if (role === "arena runners") checkRunner(id, native[id], current.permissions)
+        if (needs[role]) checkCapable(role, id, effective.agents?.[id], effective.permissions)
         if (!id.startsWith("pstack/")) continue
         if (!seatID.test(id)) throw new Error(`Expected a named pstack seat: ${id}`)
         selected.add(id)

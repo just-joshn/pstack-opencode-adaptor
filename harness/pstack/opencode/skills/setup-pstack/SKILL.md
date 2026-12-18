@@ -7,7 +7,7 @@ description: Configure which models pstack uses per role and at what reasoning b
 
 In OpenCode, read [the OpenCode adapter](../../docs/harness/opencode.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to OpenCode.
 
-In OpenCode, follow the adapter's setup-pstack section for every setup and migration. Use its bundled `src/setup.mjs` helper for preview and writes. Never hand-edit live config. Arena runners need write access. Keep read-only reviewers in the plugin options. The Cursor steps below supply defaults only.
+In OpenCode, follow the adapter's setup-pstack section for every setup and migration. Use its bundled `src/setup.mjs` helper for preview and writes. Never hand-edit live config. Arena runners need write access. Interrogate reviewers must write and run reproductions. Keep Arena cross-judges read-only. The Cursor steps below supply defaults only.
 
 ## Steps
 

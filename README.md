@@ -45,7 +45,7 @@ Confirm that no native config still defines `pstack/readonly` or its seats. To d
 
 ## Use pstack
 
-1. Run `/pstack:setup-pstack` with Node 22.18 or later to choose models and reasoning effort. Setup keeps the ordered role mapping in `<config>/rules/pstack-models.md`. Arena runners need write-capable agents. Judges can use read-only seats.
+1. Run `/pstack:setup-pstack` with Node 22.18 or later to choose models and reasoning effort. Setup keeps the ordered role mapping in `<config>/rules/pstack-models.md`. Arena runners need write access. Interrogate reviewers must write and run reproductions. Use separate read-only seats for Arena cross-judges.
 2. Start a task with `/pstack:poteto-mode <task>` or `@poteto-mode <task>`.
 3. Run `/pstack:poteto-help` for guidance on workflows and setup.
 
