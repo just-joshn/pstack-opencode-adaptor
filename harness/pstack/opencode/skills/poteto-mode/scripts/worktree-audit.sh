@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# Read-only worktree prune audit. Classifies every git worktree by size, merge
-# state, uncommitted work, remote/PR state, and the most recent OpenCode session
-# (root or linked child) whose directory is the worktree. Emits a table sorted by
-# size with a suggested bucket. Never deletes anything; deletion stays a
-# human-gated step in the playbook. Missing evidence reads as unknown, never as
-# inactive or clean. Set PSTACK_OPENCODE_SERVER to query a server URL instead of
-# the background service.
+# Audit linked Git worktrees without deleting them. The table includes the
+# newest OpenCode session (root or child) in each worktree. Set
+# PSTACK_OPENCODE_SERVER to use a server URL instead of the background service.
 #
 # Usage: worktree-audit.sh [-b|--base <ref>] [repo-path]
 #   repo-path defaults to the current repo.
@@ -30,14 +26,11 @@ repo="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 cd "$repo" || exit 1
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not a git repo: $repo" >&2; exit 1; }
 
-# Worktree paths, read NUL-delimited so spaces and newlines survive. The main
-# worktree is the first entry; everything else is a candidate.
 wts=()
 while IFS= read -r -d '' rec; do
 	case "$rec" in worktree\ *) wts+=("${rec#worktree }") ;; esac
 done < <(git worktree list --porcelain -z)
 [ ${#wts[@]} -gt 0 ] || { echo "error: git worktree list failed" >&2; exit 1; }
-main_wt="${wts[0]}"
 
 if [ -z "$base" ]; then
 	for cand in "$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" origin/main origin/master; do
@@ -76,13 +69,12 @@ fi
 [ -s "$prs" ] || echo "[]" > "$prs"
 
 now=$(date +%s)
-oc_server=()
-[ -n "${PSTACK_OPENCODE_SERVER:-}" ] && oc_server=(--server "$PSTACK_OPENCODE_SERVER")
+oc=(opencode)
+[ -n "${PSTACK_OPENCODE_SERVER:-}" ] && oc+=(--server "$PSTACK_OPENCODE_SERVER")
 
 newest_session() {
-	command -v opencode >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
 	local raw
-	raw=$(opencode ${oc_server[@]+"${oc_server[@]}"} api session.list --param limit=1 --param order=desc \
+	raw=$("${oc[@]}" api session.list --param limit=1 --param order=desc \
 		--param "directory=$1" 2>/dev/null) || return 1
 	printf '%s' "$raw" | jq -er '
 		if (.data | type) != "array" then error("no data")
@@ -99,6 +91,7 @@ newest_session() {
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tSESSION\tBUCKET\tWORKTREE\n"
 
+# Git lists the main worktree first.
 for wt in "${wts[@]:1}"; do
 	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
 	head=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
@@ -109,16 +102,13 @@ for wt in "${wts[@]:1}"; do
 	# real signal; merge-base only catches fast-forward/rebase merges.
 	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && merged=YES || merged=no
 
-	# Count tracked edits and untracked files from NUL-delimited status. A
-	# rename or copy carries its source path as one extra record. A failed read
-	# is unknown, never clean.
-	tracked=0; untracked=0; skip=
+	tracked=0; untracked=0
 	if git -C "$wt" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none >"$status" 2>/dev/null; then
 		while IFS= read -r -d '' rec; do
-			if [ -n "$skip" ]; then skip=; continue; fi
 			if [ "${rec:0:2}" = '??' ]; then untracked=$((untracked + 1)); continue; fi
 			tracked=$((tracked + 1))
-			case "${rec:0:2}" in *R*|*C*) skip=1 ;; esac
+			# Renames and copies have a second NUL-delimited path.
+			case "${rec:0:2}" in *R*|*C*) IFS= read -r -d '' _ ;; esac
 		done <"$status"
 		if [ "$tracked" -gt 0 ]; then dirty="wip:$tracked"
 		elif [ "$untracked" -gt 0 ]; then dirty="untracked:$untracked"
@@ -137,29 +127,27 @@ for wt in "${wts[@]:1}"; do
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	last=none; sess=-; recent=no
+	last=none; last_ts=0; sess=-; recent=no
 	real=$(cd "$wt" 2>/dev/null && pwd -P)
 	[ "$real" = "$wt" ] && real=
 	for dir in "$wt" ${real:+"$real"}; do
 		if ! found=$(newest_session "$dir"); then last=unknown; sess=-; recent=unknown; break; fi
 		[ "$found" = none ] && continue
 		read -r ts busy id <<<"$found"
-		if [ "$last" = none ] || [ "$ts" -gt "${last_ts:-0}" ]; then
+		if [ "$last" = none ] || [ "$ts" -gt "$last_ts" ]; then
 			last_ts=$ts; last=$(fmt_day "$ts" 2>/dev/null || echo "$ts"); sess=$id
 			{ [ "$busy" = 1 ] || [ $(( (now - ts) / 86400 )) -le 4 ]; } && recent=yes || recent=no
 		fi
 	done
-	last_ts=0
 
-	case "$dirty" in unknown) bucket=hold-unknown ;; wip:*) bucket=hold-wip ;; *)
-		case "$pr" in */open|*/draft) bucket=hold-open-pr ;; *)
-			if [ "$recent" = unknown ]; then bucket=verify-unknown-chat
-			elif [ "$recent" = yes ]; then bucket=verify-recent-chat
-			elif [ "$dirty" != clean ]; then bucket=review-untracked
-			elif [ "$merged" = YES ] || [[ "$pr" = */merged ]]; then bucket=safe
-			else bucket=review; fi ;;
-		esac ;;
-	esac
+	if [[ $dirty = unknown ]]; then bucket=hold-unknown
+	elif [[ $dirty = wip:* ]]; then bucket=hold-wip
+	elif [[ $pr = */open || $pr = */draft ]]; then bucket=hold-open-pr
+	elif [[ $recent = unknown ]]; then bucket=verify-unknown-chat
+	elif [[ $recent = yes ]]; then bucket=verify-recent-chat
+	elif [[ $dirty != clean ]]; then bucket=review-untracked
+	elif [[ $merged = YES || $pr = */merged ]]; then bucket=safe
+	else bucket=review; fi
 
 	printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 		"$size" "$age" "$merged" "$dirty" "$remote" "$pr" "$last" "$sess" "$bucket" "$wt"

@@ -22,7 +22,7 @@ const roles = [
   "interrogate reviewers",
 ]
 const planSchema = Schema.Struct({
-  budget: Schema.Literals(["small", "medium", "large"]),
+  budget: Schema.Literals(Object.keys(budgets)),
   roles: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   models: Schema.Record(Schema.String, ConfigModel.Short),
 })
@@ -69,6 +69,16 @@ function replace(path, before, after) {
     renameSync(temp, path)
   } finally {
     rmSync(temp, { force: true })
+  }
+}
+
+function checkRunner(id, agent, permissions = []) {
+  const rules = [...permissions, ...(agent?.permissions ?? [])]
+  const edit = rules.findLast(
+    ({ action, resource }) => (action === "*" || action === "edit") && resource === "*",
+  )
+  if (isReviewer(id) || id === "pstack/bootstrap" || agent?.disabled || edit?.effect === "deny") {
+    throw new Error(`Arena runners must produce files. Choose a write-capable agent for ${id}.`)
   }
 }
 
@@ -127,22 +137,7 @@ function setup() {
       if (!ids?.length) throw new Error(`Missing choices for ${role}`)
       for (const id of ids) {
         if (!/^[\w./-]+$/.test(id)) throw new Error(`Invalid agent for ${role}`)
-        if (role === "arena runners") {
-          const rules = [...(current.permissions ?? []), ...(native[id]?.permissions ?? [])]
-          const edit = rules.findLast(
-            ({ action, resource }) => (action === "*" || action === "edit") && resource === "*",
-          )
-          if (
-            isReviewer(id) ||
-            id === "pstack/bootstrap" ||
-            native[id]?.disabled ||
-            edit?.effect === "deny"
-          ) {
-            throw new Error(
-              `Arena runners must produce files. Choose a write-capable agent for ${id}.`,
-            )
-          }
-        }
+        if (role === "arena runners") checkRunner(id, native[id], current.permissions)
         if (!id.startsWith("pstack/")) continue
         if (!seatID.test(id)) throw new Error(`Expected a named pstack seat: ${id}`)
         selected.add(id)

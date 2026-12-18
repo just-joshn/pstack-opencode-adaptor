@@ -1,28 +1,27 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { json } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { startOpenCode } from "./opencode-test-server.mjs";
 
 const pkg = new URL("../harness/pstack/opencode/", import.meta.url);
+const reader = "pstack/readonly/research";
 const roleModels = {
   "pstack/poteto-agent/feature": "fixture/vendor/reasoner-fast#deep",
   "pstack/poteto-agent/bug-fix": "fixture/vendor/reasoner#low",
   "pstack/comment-sicko/reviewer": "fixture/editor#medium",
-  "pstack/readonly/research": "fixture/reader",
+  [reader]: "fixture/reader",
 };
 const allowedSkills = ["poteto-mode", "deslop", "review notes"];
 const userSkill = "USER-OWNED POTETO MODE";
 const attachment = "Regression test attachment";
 const customSystem = "Review the project as a librarian.";
-const password = randomUUID();
 const seats = [
   { model: "fixture/vendor/reasoner-fast#heavy", target: "medium" },
   { model: "auto", target: "low" },
@@ -48,8 +47,7 @@ const seats = [
   { model: "fixture/vendor/reasoner-fast#default", target: "low" },
 ];
 let scratch;
-let stopServer;
-let origin;
+let server;
 const requests = [];
 const provider = createServer(async (request, response) => {
   const body = await json(request);
@@ -113,7 +111,7 @@ export default {
   const pluginConfig = { package: plugin, options: { roleSeats: Object.keys(roleModels) } };
   await Promise.all([
     fixture("defaults", pluginConfig, {
-      "pstack/readonly/research": { model: roleModels["pstack/readonly/research"], system: customSystem },
+      [reader]: { model: roleModels[reader], system: customSystem },
     }),
     fixture("namespaced", {
       ...pluginConfig,
@@ -141,47 +139,12 @@ export default {
   await writeFile(join(source, "sample file.txt"), "Different main branch content");
   git(source, "commit", "-am", "fixture main");
 
-  const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
-    cwd: scratch,
-    env: {
-      PATH: process.env.PATH,
-      HOME: scratch,
-      OPENCODE_TEST_HOME: scratch,
-      XDG_CONFIG_HOME: join(scratch, "config"),
-      XDG_CACHE_HOME: join(scratch, "cache"),
-      XDG_DATA_HOME: join(scratch, "data"),
-      XDG_STATE_HOME: join(scratch, "state"),
-      GIT_CONFIG_GLOBAL: join(scratch, "gitconfig"),
-      GIT_CONFIG_NOSYSTEM: "1",
-      OPENCODE_DISABLE_FREE_MODELS: "1",
-      OPENCODE_PASSWORD: password,
-    },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const stopped = new Promise((resolve) => child.once("close", resolve));
-  stopServer = async () => {
-    child.kill("SIGKILL");
-    await stopped;
-  };
-  origin = await new Promise((resolve, reject) => {
-    const output = createInterface({ input: child.stdout });
-    const timer = setTimeout(() => reject(new Error("Timed out starting the private OpenCode server")), 15_000);
-    output.on("line", (line) => {
-      const url = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
-      if (url) {
-        clearTimeout(timer);
-        resolve(url);
-      }
-    });
-    child.once("error", reject);
-    child.once("close", (code) => reject(new Error(`Private OpenCode server exited with code ${code}`)));
-    output.once("close", () => clearTimeout(timer));
-  });
+  server = await startOpenCode(scratch);
 });
 
 after(async () => {
   provider.close();
-  await stopServer?.();
+  await server?.stop("SIGKILL");
   if (scratch) await rm(scratch, { recursive: true, force: true });
 });
 
@@ -293,26 +256,7 @@ async function fixture(name, plugin, agents = {}) {
 
 async function location(name, active = true) {
   const directory = join(scratch, name);
-  const api = async (path, body, requestDirectory = directory) => {
-    const url = new URL(`/api/${path}`, origin);
-    if (["agent", "command", "model", "plugin", "skill"].includes(path)) {
-      url.searchParams.set("location[directory]", requestDirectory);
-    }
-    const response = await fetch(url, {
-      method: body ? "POST" : "GET",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
-        "Content-Type": "application/json",
-      },
-      body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const text = await response.text();
-    assert.ok(response.ok, `${path}: HTTP ${response.status} ${text}`);
-    if (!text) return undefined;
-    const result = JSON.parse(text);
-    return result.data ?? result;
-  };
+  const api = (path, body, at = directory) => server.api(path, body, at);
   const session = (agent, options) => api("session", { agent, location: { directory }, ...options });
   const create = await session();
   const waitForPstack = async (at = directory) => {
@@ -328,7 +272,6 @@ async function location(name, active = true) {
   return { api, session, id: create.id, projectID: create.projectID, directory, waitForPstack };
 }
 
-const reader = "pstack/readonly/research";
 const runner = "pstack/poteto-agent/runner";
 const target = fileURLToPath(pkg);
 const setup = (file, plan, action = "--apply") =>
@@ -597,7 +540,7 @@ test("native role seats inherit templates and keep their configured models", asy
 test("read-only agents receive the bundled worker instructions once before acting", async () => {
   const { api, session } = await location("defaults");
   const worker = (await readFile(new URL("skills/poteto-mode/worker.md", pkg), "utf8")).trim();
-  for (const agent of ["pstack/readonly", "pstack/readonly/research"]) {
+  for (const agent of ["pstack/readonly", reader]) {
     const { id } = await session(agent, { model: { providerID: "fixture", id: "reader" }, title: "Read fixture" });
     const text = `Read sample file.txt for ${agent}`;
     await api(`session/${id}/prompt`, { text });
@@ -610,7 +553,7 @@ test("read-only agents receive the bundled worker instructions once before actin
     assert.equal(contents.join("\n").split(worker).length - 1, 1, agent);
     const update = contents.findIndex((content) => content.startsWith("<system-update>") && content.includes(worker));
     assert.ok(update >= 0 && update < contents.indexOf(text), agent);
-    if (agent === "pstack/readonly/research") assert.ok(contents.some((content) => content.includes(customSystem)));
+    if (agent === reader) assert.ok(contents.some((content) => content.includes(customSystem)));
     assert.deepEqual(first.tools.map((tool) => tool.function.name).sort(), ["glob", "grep", "read"]);
     const external = await api(`session/${id}/permission`, { action: "external_directory", resources: ["/outside"] });
     assert.equal(external.effect, "deny");
@@ -619,7 +562,6 @@ test("read-only agents receive the bundled worker instructions once before actin
 
 test("a project alias override cannot leave a pstack seat with default tool permissions", async () => {
   const { api, id, session } = await location("override/project");
-  const reader = "pstack/readonly/research";
   const agents = await api("agent");
   assert.ok(agents.some(({ id, model }) => id === reader && model?.id === "reader"));
   const child = await session(reader);

@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { startOpenCode } from "./opencode-test-server.mjs";
 
 const model = process.env.PSTACK_SHARPEN_MODEL;
 const cart = `// Return the total in cents
@@ -22,9 +19,14 @@ export function items(lines) {
 
 test("Sharpen keeps a cart reliability request within the supplied project", { skip: !model }, async (t) => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "sharpen-"));
+  let server;
+  t.after(async () => {
+    await server?.stop();
+    await rm(root, { recursive: true, force: true });
+  });
   const directory = join(root, "project");
   const config = join(root, "config", "opencode");
-  const pkg = await realpath(fileURLToPath(new URL("../harness/pstack/opencode/", import.meta.url)));
+  const pkg = await realpath(new URL("../harness/pstack/opencode/", import.meta.url));
   await mkdir(directory);
   await mkdir(config, { recursive: true });
   await writeFile(join(directory, "cart.mjs"), cart);
@@ -36,53 +38,15 @@ test("Sharpen keeps a cart reliability request within the supplied project", { s
     join(config, "opencode.json"),
     JSON.stringify({ model, plugins: [pkg], permissions, update: "disable" }),
   );
-  const password = randomUUID();
-  const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+  server = await startOpenCode(root, {
     cwd: directory,
-    env: {
-      PATH: process.env.PATH,
-      HOME: root,
-      XDG_DATA_HOME: process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"),
-      GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
-      GIT_CONFIG_NOSYSTEM: "1",
-      XDG_CONFIG_HOME: join(root, "config"),
-      XDG_CACHE_HOME: join(root, "cache"),
-      XDG_STATE_HOME: join(root, "state"),
-      OPENCODE_PASSWORD: password,
-      OPENCODE_DISABLE_FREE_MODELS: "1",
-    },
-    stdio: ["ignore", "pipe", "inherit"],
+    dataHome: process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"),
+    timeout: 90_000,
   });
-  const stopped = new Promise((resolve) => child.once("close", resolve));
-  t.after(async () => {
-    child.kill();
-    await stopped;
-    await rm(root, { recursive: true, force: true });
-  });
-  let origin;
-  for await (const line of createInterface({ input: child.stdout, signal: AbortSignal.timeout(15000) })) {
-    origin = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
-    if (origin) break;
-  }
-  assert.ok(origin, "Private OpenCode server failed to start");
-  async function api(path, body) {
-    const response = await fetch(`${origin}/api/${path}`, {
-      method: body ? "POST" : "GET",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
-        "Content-Type": "application/json",
-      },
-      body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(90000),
-    });
-    assert.ok(response.ok, `${path}: ${response.status}`);
-    const text = await response.text();
-    if (text) return JSON.parse(text).data;
-  }
-  const query = new URLSearchParams({ "location[directory]": directory });
-  const deadline = Date.now() + 10000;
+  const { api } = server;
+  const deadline = Date.now() + 10_000;
   for (;;) {
-    const plugins = await api(`plugin?${query}`);
+    const plugins = await api("plugin");
     if (plugins.some((p) => p.id === "pstack" && p.state.status === "active" && p.source.path === pkg)) break;
     assert.ok(Date.now() < deadline, `pstack did not activate from ${pkg}`);
     await delay(100);

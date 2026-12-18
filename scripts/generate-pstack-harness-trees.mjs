@@ -75,7 +75,6 @@ const SKILL_FRONTMATTER_KEYS = new Set([
   "compatibility",
 ]);
 
-// Replace upstream's three Claude Code install passages with OpenCode equivalents and fail if any is missing.
 const INSTALL_REPLACEMENTS = [
   {
     path: "skills/setup-pstack/SKILL.md",
@@ -127,8 +126,7 @@ const INSTALL_REPLACEMENTS = [
   },
 ];
 
-// Node 26 prints a source frame to stderr when a synchronously evaluated ES module throws, even if the import is caught.
-// Load statechart views through a module with top-level await so evaluation is asynchronous and the CLI prints only the error.
+// Top-level await keeps Node 26 from printing a source frame for a caught view error.
 const STATECHART_WORKER = "skills/statechart/scripts/worker.ts";
 const SOURCE_REPLACEMENTS = [
   {
@@ -253,11 +251,12 @@ try {
 
   for (const rel of HAND_WRITTEN) {
     const override = OVERRIDES.includes(rel);
-    if (override && !existsSync(join(PSTACK, rel))) {
+    const upstream = existsSync(join(PSTACK, rel));
+    if (override && !upstream) {
       console.log(`FAIL upstream pstack/${rel} is gone; remove its OpenCode override`);
       process.exit(1);
     }
-    if (!override && existsSync(join(PSTACK, rel))) {
+    if (!override && upstream) {
       console.log(`FAIL upstream pstack/${rel} conflicts with hand-written file`);
       process.exit(1);
     }
@@ -357,7 +356,6 @@ try {
       if (!path.startsWith("agents/") || !path.endsWith(".md")) continue;
       entry.bytes = Buffer.from(rewriteAgentFrontmatter(entry.bytes.toString("utf8")));
     }
-    // Apply the required OpenCode install passage replacements and fail if any upstream passage is missing.
     for (const { path, find, replace } of INSTALL_REPLACEMENTS) {
       const entry = files.get(path);
       const text = entry?.bytes.toString("utf8") ?? "";

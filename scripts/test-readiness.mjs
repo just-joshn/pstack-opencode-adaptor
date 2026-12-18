@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -17,34 +17,33 @@ const failedLoad = {
   state: { status: "failed", error: "Plugin failed to load" },
 };
 
-let fakes = 0;
 function fake(replies, config = []) {
-  const dir = join(scratch, String(fakes++));
+  const dir = mkdtempSync(join(scratch, "cli-"));
   const bin = join(dir, "opencode");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "replies.json"), JSON.stringify(replies));
+  const log = join(dir, "calls.log");
   writeFileSync(
     bin,
     `#!/usr/bin/env node
-const fs = require("node:fs"), path = require("node:path");
-const dir = ${JSON.stringify(dir)};
-fs.appendFileSync(path.join(dir, "calls.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
-const replies = JSON.parse(fs.readFileSync(path.join(dir, "replies.json"), "utf8"));
-const n = fs.readFileSync(path.join(dir, "calls.log"), "utf8").trim().split("\\n").length;
+const fs = require("node:fs");
+const log = ${JSON.stringify(log)};
+fs.appendFileSync(log, JSON.stringify(process.argv.slice(2)) + "\\n");
 if (process.argv.includes("config.get")) {
-  process.stdout.write(JSON.stringify(${JSON.stringify(config)}));
+  const config = ${JSON.stringify(config)};
+  process.stdout.write(JSON.stringify(config));
   process.exit(0);
 }
+const replies = ${JSON.stringify(replies)};
+const n = fs.readFileSync(log, "utf8").trim().split("\\n").length;
 const r = replies[Math.min(n, replies.length) - 1];
 if (r.exit) { process.stderr.write(r.stderr ?? "boom\\n"); process.exit(r.exit); }
 process.stdout.write(typeof r === "string" ? r : JSON.stringify({ location: { directory: "/x" }, data: r }));
 `,
+    { mode: 0o755 },
   );
-  chmodSync(bin, 0o755);
   return {
     bin,
     calls: () =>
-      readFileSync(join(dir, "calls.log"), "utf8")
+      readFileSync(log, "utf8")
         .trim()
         .split("\n")
         .map((l) => JSON.parse(l)),

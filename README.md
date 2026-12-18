@@ -16,15 +16,19 @@ A `#main` entry checks for updates on startup and every 24 hours, installs newer
 
 The first request for a directory starts plugin activation. On OpenCode 2.5.1 and 2.6.4, `opencode plugin list` can print `No plugins found` and `opencode plugin check` can print `No package plugins found` immediately after installation or restart. [OpenCode tracks this behavior upstream](https://github.com/anomalyco/opencode/issues/54654).
 
-Ask about the directory you will work in. Repeat until `pstack` is active or reports a failure:
+Run the readiness check in the directory you plan to use:
 
 ```sh
-opencode api plugin.list --param "location[directory]=$PWD"
+node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"
 ```
 
-pstack is ready when the list has a `pstack` entry with `"status":"active"`. A `"failed"` entry means the plugin did not load. Its `error` says why, for example `Duplicate plugin ID: pstack` when two `plugins` entries point to pstack.
+The example uses the repository path. The installed package also includes `scripts/check-readiness.mjs`. Use `--server <url>` for a private server or `--timeout <ms>` to change the 30-second deadline.
 
-From the repository, run `node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"`. The same script ships under `scripts/` in the installed package. It waits up to 30 seconds. Exit 0 means active with no native reviewer entries in the config documents reported by OpenCode. Exit 1 means a legacy reviewer needs repair or the plugin is missing, failed, duplicated or timed out. Exit 2 signals a CLI or response error. Use `--server <url>` for a private server and `--timeout <ms>` to change the deadline.
+- `0`: pstack is active and OpenCode's config documents contain no native reviewers.
+- `1`: a reviewer needs repair, or the plugin is missing, failed, duplicated or timed out.
+- `2`: the CLI failed or returned an unexpected response.
+
+To inspect the plugin status directly, run `opencode api plugin.list --param "location[directory]=$PWD"`. A failed entry includes an `error` field.
 
 ### Upgrade or disable safely
 

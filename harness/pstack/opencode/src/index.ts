@@ -139,10 +139,7 @@ export default Plugin.define({
       if (!template) continue
       profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
     }
-    const missingSeat = (id: string) => {
-      const match = seatID.exec(id)
-      return match !== null && !profiles.has(id)
-    }
+    const missingSeat = (id: string) => seatID.test(id) && !profiles.has(id)
     const isReadOnly = (agent: string | undefined) =>
       agent !== undefined && isReviewer(agent) && profiles.has(agent)
     const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
@@ -199,18 +196,18 @@ export default Plugin.define({
       if (!permits(agent, event.action, event.resources)) event.effect = "deny"
     })
 
-    const aliasOption: unknown = ctx.options.bareAliases
-    const validAliases = aliasOption === undefined || typeof aliasOption === "boolean"
-    const bareAliases = validAliases && aliasOption !== false
-    const warning = validAliases
-      ? ""
-      : ". pstack options.bareAliases must be a boolean. Bare aliases are off."
-    const existing = new Set(
-      bareAliases ? (await ctx.command.list()).data.map(({ name }) => name) : [],
-    )
+    const { bareAliases = true } = ctx.options
+    const warning =
+      typeof bareAliases === "boolean"
+        ? ""
+        : ". pstack options.bareAliases must be a boolean. Bare aliases are off."
+    const existing =
+      bareAliases === true
+        ? new Set((await ctx.command.list()).data.map(({ name }) => name))
+        : undefined
     await ctx.command.transform((editor) => {
       for (const { id } of skills) {
-        const names = bareAliases && !existing.has(id) ? [`pstack:${id}`, id] : [`pstack:${id}`]
+        const names = existing && !existing.has(id) ? [`pstack:${id}`, id] : [`pstack:${id}`]
         for (const name of names) {
           editor.add({
             name,
