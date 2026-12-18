@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { json } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -19,6 +21,7 @@ const roleModels = {
 const allowedSkills = ["poteto-mode", "deslop", "review notes"];
 const userSkill = "USER-OWNED POTETO MODE";
 const attachment = "Regression test attachment";
+const customSystem = "Review the project as a librarian.";
 const password = randomUUID();
 const seats = [
   { model: "fixture/vendor/reasoner-fast#heavy", target: "medium" },
@@ -47,8 +50,15 @@ const seats = [
 let scratch;
 let stopServer;
 let origin;
+const requests = [];
+const provider = createServer(async (request, response) => {
+  requests.push(await json(request));
+  response.writeHead(200, { "Content-Type": "text/event-stream" });
+  response.end('data: {"choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+});
 
 before(async () => {
+  await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
   scratch = await mkdtemp(join(await realpath(tmpdir()), "pstack-opencode-test-"));
   const manifest = JSON.parse(await readFile(new URL("package.json", pkg), "utf8"));
   const entry = new URL(manifest.exports["."], pkg);
@@ -93,7 +103,9 @@ export default {
   );
   const pluginConfig = { package: plugin, options: { roleSeats: Object.keys(roleModels) } };
   await Promise.all([
-    fixture("defaults", pluginConfig),
+    fixture("defaults", pluginConfig, {
+      "pstack/readonly/research": { model: roleModels["pstack/readonly/research"], system: customSystem },
+    }),
     fixture("namespaced", {
       ...pluginConfig,
       options: { ...pluginConfig.options, bareAliases: false, readonlySkills: allowedSkills },
@@ -155,6 +167,7 @@ export default {
 });
 
 after(async () => {
+  provider.close();
   await stopServer?.();
   if (scratch) await rm(scratch, { recursive: true, force: true });
 });
@@ -171,7 +184,7 @@ function git(directory, ...args) {
   ).trim();
 }
 
-async function fixture(name, plugin) {
+async function fixture(name, plugin, agents = {}) {
   const directory = join(scratch, name);
   const skillDirectory = join(directory, ".opencode", "skills", "poteto-mode");
   const reviewSkill = join(directory, ".opencode", "skills", "review notes");
@@ -191,12 +204,13 @@ async function fixture(name, plugin) {
       JSON.stringify({
         update: "disable",
         plugins: [plugin],
-        agents: Object.fromEntries(Object.entries(roleModels).map(([id, model]) => [id, { model }])),
+        agents: { ...Object.fromEntries(Object.entries(roleModels).map(([id, model]) => [id, { model }])), ...agents },
         providers: {
           fixture: {
             package: "@opencode/ai/providers/openai-compatible",
-            settings: { baseURL: "http://127.0.0.1:9/v1" },
+            settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture" },
             models: {
+              reader: {},
               "vendor/reasoner-fast": {
                 variants: [
                   { id: "light", settings: { reasoningEffort: "low" } },
@@ -370,6 +384,29 @@ test("native role seats inherit templates and keep their configured models", asy
     const [model, variant] = reference.split("#");
     const [providerID, ...modelID] = model.split("/");
     assert.deepEqual(agent.model, { providerID, id: modelID.join("/"), ...(variant ? { variant } : {}) }, id);
+  }
+});
+
+test("read-only agents receive the bundled worker instructions once before acting", async () => {
+  const { api, session } = await location("defaults");
+  const worker = (await readFile(new URL("skills/poteto-mode/worker.md", pkg), "utf8")).trim();
+  for (const agent of ["pstack/readonly", "pstack/readonly/research"]) {
+    const { id } = await session(agent, { model: { providerID: "fixture", id: "reader" }, title: "Read fixture" });
+    const text = `Read sample file.txt for ${agent}`;
+    await api(`session/${id}/prompt`, { text });
+    await api(`experimental/session/${id}/wait`, {});
+    const first = requests.find(({ messages }) => messages.some((message) => message.content === text));
+    assert.ok(first, `No model request for ${agent}`);
+    const contents = first.messages.map(({ content }) =>
+      content.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),
+    );
+    assert.equal(contents.join("\n").split(worker).length - 1, 1, agent);
+    const update = contents.findIndex((content) => content.startsWith("<system-update>") && content.includes(worker));
+    assert.ok(update >= 0 && update < contents.indexOf(text), agent);
+    if (agent === "pstack/readonly/research") assert.ok(contents.some((content) => content.includes(customSystem)));
+    assert.deepEqual(first.tools.map((tool) => tool.function.name).sort(), ["glob", "grep", "read"]);
+    const external = await api(`session/${id}/permission`, { action: "external_directory", resources: ["/outside"] });
+    assert.equal(external.effect, "deny");
   }
 });
 
