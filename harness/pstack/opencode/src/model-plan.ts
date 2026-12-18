@@ -10,23 +10,58 @@ type Seat = {
 type Catalog = Awaited<ReturnType<Plugin.Context["model"]["list"]>>["data"]
 type Model = Catalog[number]
 
-const knownEfforts = ["minimal", ...levels, "max"]
+const knownEfforts = ["none", "minimal", ...levels, "max"]
 const rank = (effort: unknown) => knownEfforts.findIndex((level) => effort === level)
 
-function variantRank(model: Model, variant: Model["variants"][number], mappedEffort?: Effort) {
-  // OpenCode's catalog already merges provider overlays into each model.
-  const body: Record<string, unknown> = { ...model.body, ...variant.body }
-  const fields = Object.keys(body)
-  if (fields.length) {
-    return model.package === "@opencode/ai/providers/openai-compatible" &&
-      fields.length === 1 &&
-      fields[0] === "reasoning_effort"
-      ? rank(body.reasoning_effort)
-      : -1
-  }
+const openaiCompatible = "@opencode/ai/providers/openai-compatible"
+const openaiPackages = new Set([
+  openaiCompatible,
+  "@opencode/ai/providers/openai-compatible/responses",
+  "@opencode/ai/providers/openai",
+  "@opencode/ai/providers/openai/chat",
+  "@opencode/ai/providers/openai/responses",
+])
 
-  const settings: Record<string, unknown> = { ...model.settings, ...variant.settings }
-  const known = rank(settings.reasoningEffort ?? settings.effort)
+function record(value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function mergedSettingsObject(modelValue: unknown, variantValue: unknown) {
+  if (variantValue === undefined) return record(modelValue)
+  const override = record(variantValue)
+  return override && { ...record(modelValue), ...override }
+}
+
+function variantRank(model: Model, variant: Model["variants"][number], mappedEffort?: Effort) {
+  const openai = openaiPackages.has(model.package ?? "")
+  const anthropic =
+    model.package === "@opencode/ai/providers/anthropic" ||
+    model.package === "@opencode/ai/providers/anthropic-compatible"
+  const body = { ...model.body, ...variant.body }
+  for (const field of Object.keys(body)) {
+    if (openai && (field === "metadata" || field === "store")) continue
+    if (anthropic && field === "metadata") continue
+    if (model.package === openaiCompatible && field === "reasoning_effort") continue
+    return -1
+  }
+  if (Object.hasOwn(body, "reasoning_effort")) return rank(body.reasoning_effort)
+
+  const settings = { ...model.settings, ...variant.settings }
+  const nested = (field: string) =>
+    mergedSettingsObject(model.settings?.[field], variant.settings?.[field])
+  let effort: unknown
+  if (openai) {
+    effort = settings.reasoningEffort
+  } else if (anthropic) {
+    const outputConfig = nested("output_config") ?? nested("outputConfig")
+    effort = settings.effort ?? outputConfig?.effort
+    if (effort == null && nested("thinking")?.type === "disabled") effort = "none"
+  } else if (model.package === "@opencode/ai/providers/google") {
+    effort = nested("thinkingConfig")?.thinkingLevel
+  }
+  const known = rank(effort)
   return known >= 0 ? known : rank(mappedEffort)
 }
 
@@ -35,7 +70,8 @@ function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
   const match = /^([^/#]+)\/([^#]+)(?:#([^#]+))?$/.exec(ref)
   if (!match) return { model: ref, issue: "Choose an exact OpenCode model reference." }
 
-  const [, providerID, id, selectedVariant] = match
+  const [, providerID, id, variantID] = match
+  const selectedVariant = variantID === "default" ? undefined : variantID
   const model = catalog.find(
     (entry) => entry.enabled && entry.providerID === providerID && entry.id === id,
   )
@@ -45,14 +81,16 @@ function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
   }
   if (!target) return { model: ref }
 
-  const ranked = model.variants.map((variant) => ({
-    id: variant.id,
-    effort: variantRank(
-      model,
-      variant,
-      efforts && Object.hasOwn(efforts, variant.id) ? efforts[variant.id] : undefined,
-    ),
-  }))
+  const ranked = model.variants
+    .filter(({ id }) => id !== "default")
+    .map((variant) => ({
+      id: variant.id,
+      effort: variantRank(
+        model,
+        variant,
+        efforts && Object.hasOwn(efforts, variant.id) ? efforts[variant.id] : undefined,
+      ),
+    }))
   if (selectedVariant && ranked.find(({ id }) => id === selectedVariant)?.effort === -1) {
     return {
       model: ref,

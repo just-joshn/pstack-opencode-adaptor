@@ -17,8 +17,8 @@ The plugin ID is `pstack`. To disable it by ID, add `"-pstack"` to `plugins` in 
 ## Use pstack
 
 1. Run `/pstack:setup-pstack` to choose models and reasoning effort for each role. It records models on native OpenCode agents and keeps the ordered role mapping in `<config>/rules/pstack-models.md`.
-2. Start a task with `/pstack:poteto-mode <task>`, `/poteto-mode <task>`, or `@poteto-mode <task>`.
-3. Run `/pstack:poteto-help` (or `/poteto-help`) for guidance on workflows and setup.
+2. Start a task with `/pstack:poteto-mode <task>` or `@poteto-mode <task>`.
+3. Run `/pstack:poteto-help` for guidance on workflows and setup.
 
 If your pstack model rule still lists model references, rerun setup to move those choices to native agent settings.
 

@@ -10,8 +10,8 @@
 
 ### Fixed
 
-- Prevent unregistered pstack role seats from falling back to default tool permissions when project plugin options replace global options.
-- Preserve exact model and variant IDs, including spaces. Recognize `minimal` effort and account for raw request overrides when selecting a variant within budget.
+- Prevent unregistered pstack role seats from falling back to default tool permissions when project plugin options replace global options. Read-only skill opt-ins accept exact IDs with spaces.
+- Preserve exact model and variant IDs, including spaces. Use provider-specific reasoning controls and account for raw request overrides when selecting a variant within budget.
 - Document how to verify the worker and model before resuming a moved child, including how to preserve the parent's model and send attachments through the destination API.
 
 ## [4.0.0] - 2026-12-12

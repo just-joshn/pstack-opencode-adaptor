@@ -16,7 +16,7 @@ const roleModels = {
   "pstack/comment-sicko/reviewer": "fixture/editor#medium",
   "pstack/readonly/research": "fixture/reader",
 };
-const allowedSkills = ["poteto-mode", "deslop"];
+const allowedSkills = ["poteto-mode", "deslop", "review notes"];
 const userSkill = "USER-OWNED POTETO MODE";
 const attachment = "Regression test attachment";
 const password = randomUUID();
@@ -36,6 +36,13 @@ const seats = [
   { model: "fixture-overlay/worker", target: "medium" },
   { model: "fixture-overlay/safe", target: "medium" },
   { model: "fixture/vendor/reasoner-fast#overlaid", target: "medium", efforts: { overlaid: "low" } },
+  { model: "fixture-anthropic/reasoner#mixed", target: "medium" },
+  { model: "fixture-anthropic/toggle", target: "low" },
+  { model: "fixture-google/gemini-3-pro-preview", target: "low" },
+  { model: "fixture/metadata", target: "low" },
+  { model: "fixture/unknown-body", target: "low", efforts: { light: "low" } },
+  { model: "fixture/vendor/reasoner-fast#default" },
+  { model: "fixture/vendor/reasoner-fast#default", target: "low" },
 ];
 let scratch;
 let stopServer;
@@ -167,11 +174,16 @@ function git(directory, ...args) {
 async function fixture(name, plugin) {
   const directory = join(scratch, name);
   const skillDirectory = join(directory, ".opencode", "skills", "poteto-mode");
-  await mkdir(skillDirectory, { recursive: true });
+  const reviewSkill = join(directory, ".opencode", "skills", "review notes");
+  await Promise.all([mkdir(skillDirectory, { recursive: true }), mkdir(reviewSkill, { recursive: true })]);
   await Promise.all([
     writeFile(
       join(skillDirectory, "SKILL.md"),
       `---\nname: poteto-mode\ndescription: User override\n---\n${userSkill}\n`,
+    ),
+    writeFile(
+      join(reviewSkill, "SKILL.md"),
+      "---\nname: Review Notes\ndescription: Review fixture\n---\nRead the notes.\n",
     ),
     writeFile(join(directory, "sample file.txt"), attachment),
     writeFile(
@@ -201,6 +213,14 @@ async function fixture(name, plugin) {
                 body: { reasoning_effort: "high" },
                 variants: [{ id: "light", settings: { reasoningEffort: "low" } }],
               },
+              metadata: {
+                body: { metadata: { application: "fixture" } },
+                variants: [{ id: "light", settings: { reasoningEffort: "low" } }],
+              },
+              "unknown-body": {
+                body: { thinking: { budget: 32000 } },
+                variants: [{ id: "light", settings: { reasoningEffort: "low" } }],
+              },
               disabled: { disabled: true },
             },
           },
@@ -211,8 +231,31 @@ async function fixture(name, plugin) {
             models: {
               worker: { variants: [{ id: "light", settings: { reasoningEffort: "low" } }] },
               safe: {
+                body: { store: false },
                 variants: [{ id: "raw", settings: { reasoningEffort: "high" }, body: { reasoning_effort: "medium" } }],
               },
+            },
+          },
+          "fixture-anthropic": {
+            package: "@opencode/ai/providers/anthropic",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              reasoner: {
+                modelID: "claude-opus-4-6",
+                capabilities: { reasoning: { supported: true, effort: ["low", "high"] } },
+                variants: [{ id: "mixed", settings: { reasoningEffort: "medium", effort: "high" } }],
+              },
+              toggle: {
+                modelID: "claude-opus-4-6",
+                capabilities: { reasoning: { supported: true, effort: ["high"], toggle: true } },
+              },
+            },
+          },
+          "fixture-google": {
+            package: "@opencode/ai/providers/google",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              "gemini-3-pro-preview": { capabilities: { reasoning: { supported: true, effort: ["low", "high"] } } },
             },
           },
         },
@@ -225,7 +268,9 @@ async function location(name) {
   const directory = join(scratch, name);
   const api = async (path, body, requestDirectory = directory) => {
     const url = new URL(`/api/${path}`, origin);
-    url.searchParams.set("location[directory]", requestDirectory);
+    if (["agent", "command", "model", "plugin", "skill"].includes(path)) {
+      url.searchParams.set("location[directory]", requestDirectory);
+    }
     const response = await fetch(url, {
       method: body ? "POST" : "GET",
       headers: {
@@ -243,14 +288,17 @@ async function location(name) {
   };
   const session = (agent, options) => api("session", { agent, location: { directory }, ...options });
   const create = await session();
-  for (let i = 0; i < 120; i++) {
-    const plugin = (await api("plugin")).find(({ id }) => id === "pstack");
-    if (plugin?.state.status === "active")
-      return { api, session, id: create.id, projectID: create.projectID, directory };
-    if (plugin?.state.status === "failed") assert.fail(`pstack failed to load: ${JSON.stringify(plugin.state)}`);
-    await delay(100);
-  }
-  assert.fail("The pstack plugin did not become active");
+  const waitForPstack = async (at = directory) => {
+    for (let i = 0; i < 120; i++) {
+      const plugin = (await api("plugin", undefined, at)).find(({ id }) => id === "pstack");
+      if (plugin?.state.status === "active") return;
+      if (plugin?.state.status === "failed") assert.fail(`pstack failed to load: ${JSON.stringify(plugin.state)}`);
+      await delay(100);
+    }
+    assert.fail(`The pstack plugin did not become active in ${at}`);
+  };
+  await waitForPstack();
+  return { api, session, id: create.id, projectID: create.projectID, directory, waitForPstack };
 }
 
 test("default aliases respect the setup snapshot, and commands forward the user skill and attachments", async () => {
@@ -342,6 +390,7 @@ test("a project alias override cannot leave a pstack seat with default tool perm
 
 test("OpenCode enforces the readonly allowlist and denies bootstrap actions without disabling Comment Sicko edits", async () => {
   const { api, session } = await location("namespaced");
+  assert.ok((await api("skill")).some(({ id }) => id === "review notes"));
   const agents = new Map((await api("agent")).map((agent) => [agent.id, agent]));
   const bootstrap = agents.get("pstack/bootstrap");
   assert.ok(bootstrap, "No pstack/bootstrap agent");
@@ -423,13 +472,23 @@ test("model planning keeps exact IDs and respects verified variant effort", asyn
     { model: "fixture-overlay/worker", issue: "Choose a variant with a verified effort at or below the target." },
     { model: "fixture-overlay/safe#raw" },
     { model: "fixture/vendor/reasoner-fast#light" },
+    { model: "fixture-anthropic/reasoner#low" },
+    { model: "fixture-anthropic/toggle#none" },
+    { model: "fixture-google/gemini-3-pro-preview#low" },
+    { model: "fixture/metadata#light" },
+    { model: "fixture/unknown-body", issue: "Choose a variant with a verified effort at or below the target." },
+    { model: "fixture/vendor/reasoner-fast#default" },
+    { model: "fixture/vendor/reasoner-fast#light" },
   ]);
 });
 
 test("the API handoff keeps the selected model and activates the worker before admitting implementation", async () => {
-  const { api, directory, projectID, session } = await location("worktree");
-  const worktree = await api("worktree", { projectID, from: directory, name: "handoff", branch: "fixture-base" });
-  assert.equal(git(worktree.directory, "rev-parse", "HEAD"), git(directory, "rev-parse", "fixture-base"));
+  const { api, directory, projectID, session, waitForPstack } = await location("worktree");
+  const base = git(directory, "rev-parse", "fixture-base");
+  const worktree = await api("worktree", { projectID, from: directory, name: "handoff", branch: base });
+  const inventory = await api(`worktree?${new URLSearchParams({ projectID })}`);
+  assert.ok(inventory.some(({ directory }) => directory === worktree.directory));
+  assert.equal(git(worktree.directory, "rev-parse", "HEAD"), base);
   assert.notEqual(git(worktree.directory, "rev-parse", "HEAD"), git(directory, "rev-parse", "HEAD"));
 
   const model = { providerID: "fixture", id: "vendor/reasoner-fast", variant: "heavy" };
@@ -443,22 +502,30 @@ test("the API handoff keeps the selected model and activates the worker before a
   assert.equal(child.location.directory, directory);
   assert.deepEqual(await api(`${path}/inbox`), []);
   await api(`${path}/move`, { directory: worktree.directory });
-  const moved = await api(path, undefined, worktree.directory);
+  const moved = await api(path);
   assert.equal(moved.location.directory, worktree.directory);
   assert.equal(moved.parentID, parent.id);
 
   const agent = "pstack/poteto-agent";
-  await api(`${path}/agent`, { agent }, worktree.directory);
-  const ready = await api(path, undefined, worktree.directory);
-  assert.equal(ready.agent, agent);
-  assert.deepEqual(ready.model, model);
+  await api(`${path}/agent`, { agent });
+  const inherited = await api(path);
+  assert.equal(inherited.agent, agent);
+  assert.deepEqual(inherited.model, model);
+
+  await waitForPstack(worktree.directory);
+  const worker = "pstack/poteto-agent/feature";
+  const configured = (await api("agent", undefined, worktree.directory)).find(({ id }) => id === worker);
+  const intended = { ...model, variant: "deep" };
+  assert.equal(configured?.mode, "subagent");
+  assert.deepEqual(configured.model, intended);
+  await api(`${path}/agent`, { agent: worker });
+  await api(`${path}/model`, { model: intended });
+  const ready = await api(path);
+  assert.equal(ready.agent, worker);
+  assert.deepEqual(ready.model, intended);
 
   const uri = pathToFileURL(join(worktree.directory, "sample file.txt")).href;
-  const prompt = await api(
-    `${path}/prompt`,
-    { text: "Implement only here", files: [{ uri }], resume: false },
-    worktree.directory,
-  );
+  const prompt = await api(`${path}/prompt`, { text: "Implement only here", files: [{ uri }], resume: false });
   assert.equal(Buffer.from(prompt.payload.files[0].data, "base64").toString(), attachment);
   assert.equal((await api(`session/${parent.id}`)).location.directory, directory);
   assert.equal(git(directory, "status", "--porcelain"), "");

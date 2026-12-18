@@ -85,7 +85,7 @@ export default Plugin.define({
 
     const readonlySkills: unknown = ctx.options.readonlySkills
     const skillIDs = Array.isArray(readonlySkills)
-      ? readonlySkills.filter((id): id is string => typeof id === "string" && /^[^*?\s]+$/.test(id))
+      ? readonlySkills.filter((id): id is string => typeof id === "string" && /^[^*?]+$/.test(id))
       : []
     const profiles = new Map<string, AgentProfile>([
       [
