@@ -56,6 +56,7 @@ const HAND_WRITTEN = [
   "src/seats.mjs",
   "src/setup.mjs",
   "scripts/check-readiness.mjs",
+  "scripts/worktree-sessions.mjs",
   "docs/harness/opencode.md",
   "skills/deslop/SKILL.md",
   "skills/control-cli/SKILL.md",

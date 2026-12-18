@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Audit linked Git worktrees without deleting them. The table includes the
-# newest OpenCode session (root or child) in each worktree. Set
+# newest busy OpenCode session in each worktree, or the latest idle one. Set
 # PSTACK_OPENCODE_SERVER to use a server URL instead of the background service.
 #
 # Usage: worktree-audit.sh [-b|--base <ref>] [repo-path]
@@ -21,6 +21,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+helper="$(cd "$(dirname "$0")" && pwd)/../../../scripts/worktree-sessions.mjs"
 repo="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 [ -z "$repo" ] && { echo "not in a git repo; pass a repo path" >&2; exit 1; }
 cd "$repo" || exit 1
@@ -69,29 +70,16 @@ fi
 [ -s "$prs" ] || echo "[]" > "$prs"
 
 now=$(date +%s)
-oc=(opencode)
-[ -n "${PSTACK_OPENCODE_SERVER:-}" ] && oc+=(--server "$PSTACK_OPENCODE_SERVER")
-
-newest_session() {
-	local raw
-	raw=$("${oc[@]}" api session.list --param limit=1 --param order=desc \
-		--param "directory=$1" 2>/dev/null) || return 1
-	printf '%s' "$raw" | jq -er '
-		if (.data | type) != "array" then error("no data")
-		elif (.data | length) == 0 then
-			if .cursor.next == null then "none" else error("paged") end
-		else .data[0]
-			| ([.time.updated, .time.busy] | map(numbers) | max) as $ts
-			| if $ts == null or (.id | type) != "string" then error("no time") else
-				"\($ts / 1000 | floor) \(if .time.busy != null and .time.idle == null then 1 else 0 end) \(.id)\(if .parentID then "<" + .parentID else "" end)"
-			end
-		end' 2>/dev/null
-}
+sessions=()
+if [ "${#wts[@]}" -gt 1 ]; then
+	while IFS= read -r row; do sessions+=("$row"); done < <(node "$helper" "${wts[@]:1}" 2>/dev/null)
+fi
 
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tSESSION\tBUCKET\tWORKTREE\n"
 
 # Git lists the main worktree first.
+index=0
 for wt in "${wts[@]:1}"; do
 	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
 	head=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
@@ -127,18 +115,15 @@ for wt in "${wts[@]:1}"; do
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	last=none; last_ts=0; sess=-; recent=no
-	real=$(cd "$wt" 2>/dev/null && pwd -P)
-	[ "$real" = "$wt" ] && real=
-	for dir in "$wt" ${real:+"$real"}; do
-		if ! found=$(newest_session "$dir"); then last=unknown; sess=-; recent=unknown; break; fi
-		[ "$found" = none ] && continue
-		read -r ts busy id <<<"$found"
-		if [ "$last" = none ] || [ "$ts" -gt "$last_ts" ]; then
-			last_ts=$ts; last=$(fmt_day "$ts" 2>/dev/null || echo "$ts"); sess=$id
-			{ [ "$busy" = 1 ] || [ $(( (now - ts) / 86400 )) -le 4 ]; } && recent=yes || recent=no
-		fi
-	done
+	last=none; sess=-; recent=no
+	found=${sessions[$index]:-unknown}
+	index=$((index + 1))
+	if [ "$found" = unknown ]; then last=unknown; recent=unknown
+	elif [ "$found" != none ]; then
+		read -r ts busy sess <<<"$found"
+		last=$(fmt_day "$ts" 2>/dev/null || echo "$ts")
+		{ [ "$busy" = 1 ] || [ $(( (now - ts) / 86400 )) -le 4 ]; } && recent=yes || recent=no
+	fi
 
 	if [[ $dirty = unknown ]]; then bucket=hold-unknown
 	elif [[ $dirty = wip:* ]]; then bucket=hold-wip
