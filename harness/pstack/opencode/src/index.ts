@@ -35,7 +35,10 @@ async function readMarkdown(file: URL) {
 
 async function readSkills() {
   const entries = await readdir(new URL("skills/", root), { withFileTypes: true })
-  const ids = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
+  const ids = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
   return Promise.all(
     ids.map(async (id) => {
       const file = new URL(`skills/${id}/SKILL.md`, root)

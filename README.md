@@ -26,10 +26,15 @@ See the [pstack guide](harness/pstack/opencode/docs/guide/README.md) and the [Op
 
 ## Regenerate and verify
 
-`scripts/generate-pstack-harness-trees.mjs` fetches `/pstack/` from `cursor/plugins` `main` via a shallow sparse checkout into a temporary directory and updates `harness/pstack/opencode/` without overwriting hand-written files.
+Use Node.js 22.18 or later. Run `npm run generate` to update the bundled files from `cursor/plugins` `main`. Run `npm run generate:check` to check for drift. Both commands work before you install dependencies.
+
+Install the repository tools and the plugin dependencies, then run the checks:
 
 ```sh
-node scripts/generate-pstack-harness-trees.mjs
-node scripts/generate-pstack-harness-trees.mjs --check
-(cd harness/pstack/opencode && npm ci && npx tsc --noEmit)
+npm ci
+npm ci --prefix harness/pstack/opencode
+npm run check
+npm run test:skills
 ```
+
+`npm run check` checks formatting with Oxfmt, runs type-aware linting with Oxlint, and type-checks the plugin with TypeScript. Run `npm run format` to apply formatting. The checks cover repository-owned code and skip the bundled upstream skills. The [Oxc editor integrations](https://oxc.rs/docs/guide/usage/linter/editors.html) read the same configuration from the repository root.

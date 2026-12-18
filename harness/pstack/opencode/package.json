@@ -8,9 +8,5 @@
   "dependencies": {
     "@opencode/plugin": "2.5.1",
     "yaml": "^2.8.2"
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
-    "typescript": "^5.9.3"
   }
 }

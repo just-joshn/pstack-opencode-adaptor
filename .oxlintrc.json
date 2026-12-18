@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "node"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "builtin": true,
+    "es2022": true,
+    "node": true
+  },
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/await-thenable": "error",
+    "typescript/no-misused-spread": [
+      "error",
+      { "allow": [{ "from": "package", "name": "Prompt", "package": "@opencode/schema" }] }
+    ]
+  },
+  "ignorePatterns": [
+    "harness/pstack/*",
+    "!harness/pstack/opencode/",
+    "harness/pstack/opencode/*",
+    "!harness/pstack/opencode/src/"
+  ]
+}

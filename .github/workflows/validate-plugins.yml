@@ -2,32 +2,42 @@ name: Validate plugins
 
 on:
   pull_request:
-    paths:
-      - "harness/**"
-      - "scripts/**"
-      - ".github/workflows/validate-plugins.yml"
+
+permissions:
+  contents: read
 
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            harness/pstack/opencode/package-lock.json
 
       - name: Check generated pstack harness tree
-        run: node scripts/generate-pstack-harness-trees.mjs --check
+        run: npm run generate:check
 
-      - name: Install plugin dependencies and typecheck
-        working-directory: harness/pstack/opencode
+      - name: Install dependencies
         run: |
           npm ci
-          npx tsc --noEmit
+          npm ci --prefix harness/pstack/opencode
 
-      - name: Install skill test dependency
-        run: npm install --no-save fast-check@4.5.3
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck plugin
+        run: npm run typecheck
 
       - name: Test pstack skill scripts
-        run: node --disable-warning=ExperimentalWarning --test harness/pstack/opencode/skills/*/scripts/test/*.test.ts
+        run: npm run test:skills
