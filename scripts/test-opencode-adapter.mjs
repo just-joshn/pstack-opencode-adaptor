@@ -274,11 +274,12 @@ async function location(name, active = true) {
 
 const runner = "pstack/poteto-agent/runner";
 const target = fileURLToPath(pkg);
-const setup = (file, plan, action = "--apply") =>
+const setup = (file, plan, action = "--apply", env = {}) =>
   execFileSync(process.execPath, [fileURLToPath(new URL("src/setup.mjs", pkg)), file, target, action], {
     input: JSON.stringify(plan),
     encoding: "utf8",
     stdio: "pipe",
+    env: { ...process.env, ...env },
   });
 const plan = {
   budget: "small",
@@ -349,6 +350,67 @@ test("repair removes legacy native reviewers without replacing choices or touchi
     await writeFile(file, text);
     assert.throws(() => setup(file, {}, "--repair"));
     assert.equal(await readFile(file, "utf8"), text);
+  }
+});
+
+test("repair validates env substitutions like OpenCode but keeps the raw placeholders", async () => {
+  const file = join(scratch, "variables.jsonc");
+  const secret = 'probe-"secret\\value';
+  const text = `{
+  // {env:PSTACK_PROBE_MODEL} stays in this comment
+  "model": "{env:PSTACK_PROBE_MODEL}",
+  "providers": { "fixture": { "settings": { "apiKey": "{env:PSTACK_PROBE_SECRET}" } } },
+  "plugins": [${JSON.stringify(target)}],
+  "agents": { "${reader}": { "mode": "subagent", "model": "{env:PSTACK_PROBE_MODEL}" } }
+}`;
+  const env = { PSTACK_PROBE_MODEL: "fixture/reader", PSTACK_PROBE_SECRET: secret };
+  await writeFile(file, text);
+  setup(file, {}, "--repair", env);
+  const saved = await readFile(file, "utf8");
+  assert.match(saved, /\/\/ \{env:PSTACK_PROBE_MODEL\} stays in this comment/);
+  assert.match(saved, /"model": "\{env:PSTACK_PROBE_MODEL\}"/);
+  assert.ok(!saved.includes("probe-") && !saved.includes("fixture/reader"));
+  const repaired = JSON.parse(saved.replace(/^\s*\/\/.*$/m, ""));
+  assert.deepEqual(repaired.agents, {});
+  assert.equal(repaired.plugins[0].options.readonlyAgents[reader].model, "{env:PSTACK_PROBE_MODEL}");
+  setup(file, {}, "--repair", env);
+  assert.equal(await readFile(file, "utf8"), saved);
+
+  await writeFile(file, text);
+  assert.throws(
+    () => setup(file, {}, "--repair", { ...env, PSTACK_PROBE_MODEL: "not a model" }),
+    ({ stderr }) => /Invalid OpenCode configuration/.test(stderr) && !stderr.includes("probe-"),
+  );
+  assert.equal(await readFile(file, "utf8"), text);
+});
+
+test("repair follows OpenCode's ordered plugin controls for the pstack ID", async () => {
+  const file = join(scratch, "controls.json");
+  for (const [plugins, enabled] of [
+    [[target], true],
+    [["-pstack", target], true],
+    [[target, "-pstack"], false],
+    [[target, "-pstack", "pstack"], true],
+    [[target, "-*"], false],
+    [[target, "-*", "pstack"], true],
+    [[target, "-pstack", "*"], true],
+    [[target, "-pstack.*"], true],
+    [[target, "-other"], true],
+  ]) {
+    const text = JSON.stringify({ plugins });
+    await writeFile(file, text);
+    if (enabled) {
+      setup(file, {}, "--repair");
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      assert.deepEqual(
+        saved.plugins.filter((entry) => typeof entry === "string"),
+        plugins.filter((p) => p !== target),
+        JSON.stringify(plugins),
+      );
+    } else {
+      assert.throws(() => setup(file, {}, "--repair"), undefined, JSON.stringify(plugins));
+      assert.equal(await readFile(file, "utf8"), text);
+    }
   }
 });
 
