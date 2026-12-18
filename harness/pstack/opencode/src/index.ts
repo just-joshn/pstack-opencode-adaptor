@@ -1,11 +1,21 @@
 import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { Plugin, Skill } from "@opencode/plugin"
+import type { Agent } from "@opencode/plugin"
 import { parse } from "yaml"
+import { registerModelPlan } from "./model-plan.ts"
 
 const root = new URL("../", import.meta.url)
 const adapter = fileURLToPath(new URL("docs/harness/opencode.md", root))
 const worker = fileURLToPath(new URL("skills/poteto-mode/worker.md", root))
+const bootstrap = "pstack/bootstrap"
+const readonlyAgent = "pstack/readonly"
+const denyAll = { action: "*", resource: "*", effect: "deny" } as const
+const readonlyActions = ["read", "glob", "grep"]
+const seatID = /^(pstack\/(?:poteto-agent|comment-sicko|readonly))\/([a-z0-9]+(?:-[a-z0-9]+)*)$/
+
+type AgentProfile = Required<Pick<Agent.Info, "description" | "system">> &
+  Partial<Pick<Agent.Info, "permissions">>
 
 async function readMarkdown(file: URL) {
   const source = await readFile(file, "utf8")
@@ -58,6 +68,7 @@ async function readSkills() {
 export default Plugin.define({
   id: "pstack",
   async setup(ctx) {
+    await registerModelPlan(ctx)
     const [skills, poteto, reviewer] = await Promise.all([
       readSkills(),
       readMarkdown(new URL("agents/poteto-agent.md", root)),
@@ -70,23 +81,107 @@ export default Plugin.define({
       }
     })
 
+    const readonlySkills: unknown = ctx.options.readonlySkills
+    const skillIDs = Array.isArray(readonlySkills)
+      ? readonlySkills.filter((id): id is string => typeof id === "string" && /^[^*?\s]+$/.test(id))
+      : []
+    const profiles = new Map<string, AgentProfile>([
+      [
+        "pstack/poteto-agent",
+        {
+          description: poteto.description,
+          system: `Read ${worker} before anything else.\nRead ${adapter} before applying pstack instructions.\n\n${poteto.content}`,
+        },
+      ],
+      ["pstack/comment-sicko", { description: reviewer.description, system: reviewer.content }],
+      [
+        readonlyAgent,
+        {
+          description: "Research without shell, edits, delegation, or write-capable tools.",
+          system: "Read the supplied files and report findings. Use only the permitted tools.",
+          permissions: [
+            denyAll,
+            ...readonlyActions.map((action) => ({
+              action,
+              resource: "*",
+              effect: "allow" as const,
+            })),
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
+            ...skillIDs.map((resource) => ({
+              action: "skill",
+              resource,
+              effect: "allow" as const,
+            })),
+          ],
+        },
+      ],
+      [
+        bootstrap,
+        {
+          description: "Start an idle child before moving it to a verified worktree.",
+          system: "Reply with READY and stop. Do not read files or begin implementation.",
+          permissions: [denyAll],
+        },
+      ],
+    ])
+    const roleSeats: unknown = ctx.options.roleSeats
+    for (const id of Array.isArray(roleSeats) ? roleSeats : []) {
+      if (typeof id !== "string") continue
+      const match = seatID.exec(id)
+      if (!match) continue
+      const [, profile, seat] = match
+      const template = profiles.get(profile)
+      if (template)
+        profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
+    }
+    const permits = (
+      agent: string | undefined,
+      action: string,
+      resources: readonly string[] = skillIDs,
+    ) => {
+      if (agent === bootstrap) return false
+      if (
+        agent === readonlyAgent ||
+        (agent?.startsWith(`${readonlyAgent}/`) && profiles.has(agent))
+      ) {
+        return (
+          readonlyActions.includes(action) ||
+          (action === "skill" &&
+            resources.length > 0 &&
+            resources.every((id) => skillIDs.includes(id)))
+        )
+      }
+      return true
+    }
     await ctx.agent.transform((editor) => {
-      editor.update("pstack/poteto-agent", (agent) => {
-        agent.mode = "subagent"
-        agent.description = poteto.description
-        agent.system = `Read ${worker} before anything else.\nRead ${adapter} before applying pstack instructions.\n\n${poteto.content}`
-      })
-      editor.update("pstack/comment-sicko", (agent) => {
-        agent.mode = "subagent"
-        agent.description = reviewer.description
-        agent.system = reviewer.content
-      })
+      for (const [id, profile] of profiles) {
+        editor.update(id, (agent) => {
+          agent.mode = "subagent"
+          agent.description = profile.description
+          agent.system = profile.system
+          if (profile.permissions) agent.permissions.push(...profile.permissions)
+        })
+      }
+    })
+    await ctx.session.hook("context", (event) => {
+      for (const tool of Object.keys(event.tools)) {
+        if (!permits(event.agent, tool)) delete event.tools[tool]
+      }
+    })
+    await ctx.permission.hook("evaluate", async (event) => {
+      const agent = event.agent ?? (await ctx.session.get({ sessionID: event.sessionID })).agent
+      if (!permits(agent, event.action, event.resources)) event.effect = "deny"
     })
 
-    const existing = new Set((await ctx.command.list()).data.map(({ name }) => name))
+    const bareAliases = ctx.options.bareAliases !== false
+    const existing = new Set(
+      bareAliases ? (await ctx.command.list()).data.map(({ name }) => name) : [],
+    )
     await ctx.command.transform((editor) => {
       for (const { id } of skills) {
-        const names = existing.has(id) ? [`pstack:${id}`] : [`pstack:${id}`, id]
+        const names = bareAliases && !existing.has(id) ? [`pstack:${id}`, id] : [`pstack:${id}`]
         for (const name of names) {
           editor.add({
             name,
