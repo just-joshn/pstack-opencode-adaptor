@@ -42,6 +42,10 @@ Nest only when the caller sees `subagent` and has permission to use it with the 
 
 Stock `explore` can run shell commands and denies skill loading by default. A clean working tree does not prove the agent only read files.
 
+For `pstack/readonly` and its registered seats, start the kickoff with the task. Omit the `Read <path>/worker.md` line, including on resume. This overrides the general kickoff rule in `poteto-mode` and `worker.md`. Keep `pstack/bootstrap` idle until you switch to the intended worker.
+
+pstack reads the bundled `skills/poteto-mode/worker.md` when the plugin loads. If the file is missing or unreadable, plugin setup fails. The session `context` hook prepends the rules as a system message to each read-only request. This keeps custom agent prompts intact and reaches Claude Agent, which replaces OpenCode's default system prompt. The rules arrive before the task without a file read by the agent or a change to saved history.
+
 `pstack/readonly` allows `read`, `glob`, and `grep`. Its default rules ask before reading sensitive environment files. To opt into local skills, list their exact IDs in `options.readonlySkills` on the pstack plugin entry. IDs containing `*` or `?` are excluded. Listing an MCP skill ID alone does not allow its [version-qualified permission check](https://opencode.ai/docs/skills/#mcp-skills). Loading a skill gives the agent its instructions. Its supporting files still need `read` permission, and files outside the worktree also need [`external_directory`](https://opencode.ai/docs/permissions/#directories). The profile denies shell, Code Mode, and delegation. Check effective agent and session rules for the tools you intend to use. These tool permissions do not create an operating-system sandbox.
 
 ### Worktree handoff

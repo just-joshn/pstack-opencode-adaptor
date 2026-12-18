@@ -71,11 +71,13 @@ export default Plugin.define({
   id: "pstack",
   async setup(ctx) {
     await registerModelPlan(ctx)
-    const [skills, poteto, reviewer] = await Promise.all([
+    const [skills, poteto, reviewer, workerRules] = await Promise.all([
       readSkills(),
       readMarkdown(new URL("agents/poteto-agent.md", root)),
       readMarkdown(new URL("agents/comment-sicko.md", root)),
+      readFile(worker, "utf8"),
     ])
+    const readonlyRules = `The bundled worker.md follows. This satisfies any kickoff instruction to read it. Do not open the file.\n\n${workerRules}`
 
     await ctx.skill.transform((editor) => {
       for (const skill of skills) {
@@ -143,12 +145,12 @@ export default Plugin.define({
       const match = seatID.exec(id)
       return match !== null && match[1] !== bootstrap && profiles.has(match[1]) && !profiles.has(id)
     }
+    const isReadOnly = (agent: string | undefined) =>
+      agent === readonlyAgent || (agent?.startsWith(`${readonlyAgent}/`) && profiles.has(agent))
     const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
       if (agent === bootstrap) return false
-      const readOnly =
-        agent === readonlyAgent || (agent?.startsWith(`${readonlyAgent}/`) && profiles.has(agent))
       return (
-        !readOnly ||
+        !isReadOnly(agent) ||
         readonlyActions.includes(action) ||
         (action === "skill" &&
           resources.length > 0 &&
@@ -169,6 +171,9 @@ export default Plugin.define({
       const unregistered = missingSeat(event.agent)
       for (const tool of Object.keys(event.tools)) {
         if (unregistered || !permits(event.agent, tool, skillIDs)) delete event.tools[tool]
+      }
+      if (isReadOnly(event.agent)) {
+        event.messages.unshift({ role: "system", content: [{ type: "text", text: readonlyRules }] })
       }
     })
     await ctx.permission.hook("evaluate", async (event) => {
