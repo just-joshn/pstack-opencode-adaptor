@@ -563,6 +563,10 @@ test("a non-boolean bareAliases keeps aliases off, names the problem, and keeps 
   assert.ok(commands.has("pstack:why"));
   assert.equal(commands.has("why"), false);
   assert.match(commands.get("pstack:why"), /pstack.*options\.bareAliases.*boolean/);
+  await assert.rejects(api(`session/${id}/command`, { name: "why", text: "fruit" }), /HTTP 404/);
+  await api(`session/${id}/command`, { name: "pstack:why", text: "fruit" });
+  const [queued] = await api(`session/${id}/inbox`);
+  assert.equal(queued.payload.skills[0].id, "why");
   await api(`session/${id}/command`, { name: "test-replay", text: "" });
   assert.equal((await api("command")).find(({ name }) => name === "why")?.description, "Late command");
   const child = await session(reader);

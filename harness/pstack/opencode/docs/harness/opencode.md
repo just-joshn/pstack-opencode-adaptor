@@ -18,7 +18,7 @@ pstack skills use Cursor names. Read this file once per OpenCode session. These 
 | `Grep` | `grep`. |
 | `Glob` | `glob`. |
 
-Prefer `/pstack:<name>`. pstack checks whether the bare name is free at load time. OpenCode [replays command registrations](https://opencode.ai/docs/build/plugins/server/#transforms) in order. An alias can take a bare name that another plugin adds on replay. To reserve bare names for other commands, set `options.bareAliases` to `false` on the pstack entry in `plugins`. If a project overrides the pstack entry, include any global `roleSeats` and `readonlySkills` you still need. Other plugins can register the same prefixed command. When a user or project already defines a skill with that ID, the pstack command loads the effective skill.
+Prefer `/pstack:<name>`. pstack checks whether the bare name is free at load time. OpenCode [replays command registrations](https://opencode.ai/docs/build/plugins/server/#transforms) in order. An alias can take a bare name that another plugin adds on replay. To reserve bare names for other commands, set `options.bareAliases` to `false` on the pstack entry in `plugins`. Any value other than `true` or `false` turns bare aliases off, adds a warning to each `/pstack:<name>` description, and makes setup refuse to publish until you fix it. If a project overrides the pstack entry, include any global `roleSeats` and `readonlySkills` you still need. Other plugins can register the same prefixed command. When a user or project already defines a skill with that ID, the pstack command loads the effective skill.
 
 ## Subagent fields
 

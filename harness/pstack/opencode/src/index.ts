@@ -199,7 +199,12 @@ export default Plugin.define({
       if (!permits(agent, event.action, event.resources)) event.effect = "deny"
     })
 
-    const bareAliases = ctx.options.bareAliases !== false
+    const aliasOption: unknown = ctx.options.bareAliases
+    const validAliases = aliasOption === undefined || typeof aliasOption === "boolean"
+    const bareAliases = validAliases && aliasOption !== false
+    const warning = validAliases
+      ? ""
+      : ". pstack options.bareAliases must be a boolean. Bare aliases are off."
     const existing = new Set(
       bareAliases ? (await ctx.command.list()).data.map(({ name }) => name) : [],
     )
@@ -209,7 +214,7 @@ export default Plugin.define({
         for (const name of names) {
           editor.add({
             name,
-            description: `Run the ${id} skill`,
+            description: `Run the ${id} skill${warning}`,
             execute: async ({ sessionID, prompt, delivery }) => {
               const attachments = prompt.skills ?? []
               await ctx.session.prompt({

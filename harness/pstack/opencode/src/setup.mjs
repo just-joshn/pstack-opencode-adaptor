@@ -112,6 +112,9 @@ function setup() {
   const rule = resolve(dirname(file), "rules/pstack-models.md")
   let mapping
   if (action !== "--repair") {
+    if (options.bareAliases !== undefined && typeof options.bareAliases !== "boolean") {
+      throw new Error("pstack options.bareAliases must be a boolean (true or false).")
+    }
     const plan = Schema.decodeUnknownSync(planSchema, strict)(JSON.parse(readFileSync(0, "utf8")))
     const lines = [
       "# format: opencode-agents",
