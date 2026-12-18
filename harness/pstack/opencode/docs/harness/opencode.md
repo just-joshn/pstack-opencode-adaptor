@@ -1,51 +1,108 @@
 # pstack in OpenCode
 
-pstack skills use Cursor names. In OpenCode, read this file once per session, then map each Cursor name in a skill with the tables below. `<pstack>` means the folder that holds `skills/` and `docs/`. If a Cursor field has no row, drop it and say so. Never pass a field or value the tool schema rejects.
+pstack skills use Cursor names. Read this file once per OpenCode session. These mappings take precedence over Cursor-specific instructions in a skill, including model selection and setup. `<pstack>` means the folder that holds `skills/` and `docs/`. If a Cursor field has no mapping, drop it and say so. Use the schema of the tool the session exposes.
 
 ## Tools
 
 | Cursor | OpenCode |
 | --- | --- |
-| `Task` | `subagent`, with `agent`, a short `description`, a complete `prompt`, an optional `model` (`providerID/modelID#variant`), and `sessionID` to resume a child. Subagents always run in the background and report back when they go idle. |
+| `Task` | `subagent` with `agent`, a short `description`, and a complete `prompt`. Use `sessionID` to resume a child. A child runs in the background and reports when it goes idle. Pass `model` only for an explicit user request for that model or variant. |
 | `AskQuestion` | `question`. When a client does not support interactive questions, ask in plain text. |
-| Open a todolist, or copy steps into the todolist tool | Use `todowrite` if the session exposes it (requires `experimental.todo: true`). Otherwise keep the list in your reply and update it at each phase. |
-| Run another pstack skill (`/name` or "the **name** skill") | Call `skill` with `{ "id": "<name>" }`. Users invoke skills with `/pstack:<name>`, `/<name>`, or `@<name>`. `disable-model-invocation: true` hides a skill from the model's list while keeping it loadable by ID. |
+| Open a todolist, or copy steps into the todolist tool | Use `todowrite` if the session exposes it. Enable it with [`experimental.todo: true`](https://opencode.ai/docs/config/#todos). Otherwise keep the list in your reply and update it at each phase. |
+| Run another pstack skill (`/name` or "the **name** skill") | Call `skill` with `{ "id": "<name>" }`. Users invoke skills with `/pstack:<name>`, `@<name>`, or `/<name>` when the bare alias is available. [`metadata.opencode/autoinvoke: false`](https://opencode.ai/docs/skills/#frontmatter) hides a skill from the model's list while keeping it loadable by ID. `disable-model-invocation: true` does the same unless `opencode/autoinvoke` is set. |
 | `/deslop`, `control-cli`, `control-ui`, or `verify-this` from `cursor-team-kit` | The plugin bundles all four skills, so load them with `skill` `{ "id": "<name>" }` like any other pstack skill. |
-| `Grep`, `Glob` | `grep` and `glob`. |
+| `Read` | `read`. |
+| `Write` | `write` replaces a text file or creates it. Use `patch` when that is the editing tool OpenCode exposes. |
+| `Edit` | `edit` replaces matching text. Use `patch` when that is the editing tool OpenCode exposes. |
+| `Bash` | `shell`. |
+| `Grep` | `grep`. |
+| `Glob` | `glob`. |
+
+Prefer `/pstack:<name>`. pstack checks whether the bare name is free at load time. OpenCode [replays command registrations](https://opencode.ai/docs/build/plugins/server/#transforms) in order. An alias can take a bare name that another plugin adds on replay. To reserve bare names for other commands, set `options.bareAliases` to `false` on the pstack entry in `plugins`. If a project overrides the pstack entry, include any global `roleSeats` and `readonlySkills` you still need. Other plugins can register the same prefixed command. When a user or project already defines a skill with that ID, the pstack command loads the effective skill.
 
 ## Subagent fields
 
 | Cursor | OpenCode |
 | --- | --- |
-| `subagent_type: generalPurpose` | `agent: "general"`. `general` cannot launch subagents or ask questions. |
-| `poteto-agent`, `comment-sicko` | `agent: "pstack/poteto-agent"`, `agent: "pstack/comment-sicko"`. Custom subagents inherit the parent's model when `model` is omitted, and their default permissions allow every tool (including edits for `pstack/comment-sicko`). Subagents cannot start subagents unless `experimental.subagent_depth` is above `1` (defaults to `1`). |
-| The `model:` line in `poteto-agent`'s file | Dropped from the packaged agent so it inherits the parent model by default. Pass `model` as `providerID/modelID#variant` (or `providerID/modelID`) from the live catalog when the role specifies one. |
-| `readonly: true` | `agent: "explore"`. `explore` reads without editing, but keeps `shell`, so tell it not to edit files anyway and check `git status` afterward. |
+| `subagent_type: generalPurpose` | `agent: "general"` when available. Use the active tool list and the effective agent rules to determine whether it can delegate or ask questions. |
+| `poteto-agent`, `comment-sicko` | `agent: "pstack/poteto-agent"` or `agent: "pstack/comment-sicko"`. Comment Sicko needs edit permission to remove comments. Give it the scope and inspect its actual diff. |
+| The `model:` line in `poteto-agent`'s file | Use the chosen native agent's configured model. See [Models](#models). |
+| `readonly: true` | Use `explore` for ordinary discovery. Use `pstack/readonly` or one of its named seats if mutation tools must be denied. |
 | `readonly: false` | `agent: "general"`, or `agent: "pstack/poteto-agent"` when the workflow requires `poteto-agent`. |
-| `environment: "cloud"` | Use a local OpenCode worktree: create it with `tools.opencode.worktree_create({ name })`, move the child session with `tools.opencode.session.move({ sessionID, directory })` after it goes idle, and clean up with `tools.opencode.worktree_remove({ directory, force: false })`. |
+| `environment: "cloud"` | Use the [worktree handoff](#worktree-handoff). |
 | `environment: "local"` | Omit. |
-| `cloud_base_branch: <b>` | Tell the worker to check out `<b>` first, or create the worktree from `<b>`. |
+| `cloud_base_branch: <b>` | Resolve `<b>` and pin the worktree to that commit. Never ask the child to check out its base in the parent checkout. |
 | `run_in_background: true` | Omit. Subagents always run in the background and report back when they go idle. |
 | `resume` | Pass `sessionID` to `subagent` to continue that child conversation. |
-| `file_attachments` | List the paths in the brief. |
+| `file_attachments` | List paths and ask the child to read them with its own permissions. The paths do not attach file contents. `subagent` has no `files` input. For actual attachments, an authorized prompt API caller can supply `files: [{ "uri": "file:///absolute/path" }]` to the verified destination session. See [Attachments](https://opencode.ai/docs/attachments/). |
+
+### Delegation and permissions
+
+Nest only when the caller sees `subagent` and has permission to use it with the target agent. Check the installed version, [`experimental.subagent_depth`](https://opencode.ai/docs/config/#subagent-depth), and the caller's effective `subagent` permissions to diagnose a denial. The depth limit and the agent permission are separate checks. Use the playbook's non-delegating path when the tool is unavailable.
+
+Stock `explore` can run shell commands and denies skill loading by default. A clean working tree does not prove the agent only read files.
+
+`pstack/readonly` allows `read`, `glob`, and `grep`. Its default rules ask before reading sensitive environment files. To opt into local skills, list their exact IDs in `options.readonlySkills` on the pstack plugin entry. IDs containing `*` or `?` are excluded. Listing an MCP skill ID alone does not allow its [version-qualified permission check](https://opencode.ai/docs/skills/#mcp-skills). Loading a skill gives the agent its instructions. Its supporting files still need `read` permission, and files outside the worktree also need [`external_directory`](https://opencode.ai/docs/permissions/#directories). The profile denies shell, Code Mode, and delegation. Check effective agent and session rules for the tools you intend to use. These tool permissions do not create an operating-system sandbox.
+
+### Worktree handoff
+
+#### Prepare and move the child
+
+1. Resolve the starting ref to a commit in the source checkout. Use `tools.opencode.worktree_create({ name })` if the strategy already defaults to that commit. Otherwise, call [`POST /api/worktree`](https://opencode.ai/docs/build/api/#tag-worktree) with `projectID`, `name`, and `branch` set to the commit. Set `from` if the source is not the canonical checkout. Stop if the strategy cannot use that ref.
+2. Check that the returned directory appears in the project's worktree list. For HTTP, use `GET /api/worktree?projectID=<project-id>`. In the returned Git directory, run `git rev-parse HEAD` and compare it with the pinned commit. The built-in Git strategy starts detached. If the task needs a branch, create and verify it in the new directory.
+3. Prepare an idle child at the source. With `subagent`, start `pstack/bootstrap` with a bootstrap-only prompt, omit `model`, and wait for the idle notification. With the authorized [session API](https://opencode.ai/docs/build/api/#tag-session), use `POST /api/session` with `parentID` and `agent: "pstack/bootstrap"`. Do not send a prompt. A linked child starts at the parent's location even if creation specifies another directory. API creation does not copy the parent's model. For inheritance, read the parent's session and copy its verified reference into the creation body's `model`, including `providerID`, `id`, and any `variant`.
+4. Move the idle child with `tools.opencode.session.move({ sessionID, directory })` or `POST /api/session/<id>/move` with `{ "directory": "<absolute-worktree-path>" }`.
+5. In a later call, use `GET /api/session/<id>` to verify the child's `parentID` and `location.directory`. Recheck the destination ref. Use `GET /api/agent` and `GET /api/model` with the destination's `location[directory]` to verify the effective worker, model, and variant. An initial lookup can run before plugins finish loading. If a required plugin is still starting, keep the child idle and recheck after activation. If verification still fails, report what is missing and leave the child idle.
+
+When comparing models, match the provider, model ID, and explicit variant. If no variant was requested, a missing `variant` and the session's `"default"` marker both mean the model default. The marker does not have to appear in the catalog.
+
+#### Continue with `subagent`
+
+`subagent` resolves `agent` and its configured model at the caller's location. Verify that the caller's worker has [`mode: "subagent"` or `mode: "all"`](https://opencode.ai/docs/agents/#modes) and that the caller may delegate to it. Verify that the caller and destination agree on the worker's configured model. If neither sets a model, verify the child's selected model instead.
+
+If any native check fails or you need actual attachments, use the authorized session API route below. Otherwise, call `subagent` with the child's `sessionID`, the verified `agent`, a short `description`, and the task brief in `prompt`. List file paths in the brief.
+
+#### Continue with the session API
+
+1. Target the moved child by session ID. Call `POST /api/session/<id>/agent` with `{ "agent": "<worker-id>" }`. A direct prompt does not switch agents.
+2. Use `GET /api/session/<id>` to verify the selected `agent`. Check the selected `model` against the worker's configured model or, for inheritance, the verified parent model. The agent switch can leave the selected model unset or unchanged. If needed, use `POST /api/session/<id>/model` with the verified reference in `model`, then read the session again. If you cannot verify the worker and model, leave the child idle and report what failed.
+3. Call `POST /api/session/<id>/prompt` with the task brief in `text`. For actual attachments, pass `files: [{ "uri": "file:///absolute/path" }]` with an absolute file URL available to the server. See [Attachments](https://opencode.ai/docs/attachments/).
+
+Review the work in the target directory. Keep dirty worktrees for review or recovery. Remove a worktree you no longer need with `tools.opencode.worktree_remove({ directory, force: false })` or `DELETE /api/worktree` with `{ projectID, directory, force: false }` in the body.
+
+A worktree separates the checkout and working directory. The child still shares host access and Git state.
 
 ## Models
 
 | Cursor | OpenCode |
 | --- | --- |
-| `claude-<family>-<version>-<effort>[-fast]`, such as `claude-opus-5-5-xhigh` | Look up a verified `providerID/modelID#variant` ID in the live model catalog. Never pass a Cursor slug. |
-| A `gemini-*`, `grok-*`, `gpt-*`, or other non-Claude slug | Look up a verified `providerID/modelID#variant` ID in the live model catalog. Omit `model` so the subagent inherits the parent's model if no matching ID exists, and say so. |
-| `auto` or `inherit-parent` | Omit `model` so the subagent inherits the parent session's model. |
-| The `pstack-models.mdc` rule, `~/.cursor/rules/pstack-models.mdc` | `<config>/rules/pstack-models.md`, where `opencode debug paths config` prints `<config>`, loaded into every session through the global `instructions` array. If the file or role line is missing, use the live catalog to resolve the skill's default or omit `model`. |
-| A role value in `pstack-models.md` | Use `providerID/modelID#variant` (or `providerID/modelID`) from the live model catalog, or `inherit-parent` / `auto`. |
+| `claude-<family>-<version>-<effort>[-fast]`, such as `claude-opus-5-5-xhigh` | Choose an exact catalog model and variant for the native agent. Never rewrite or pass a Cursor slug. |
+| A `gemini-*`, `grok-*`, `gpt-*`, or other non-Claude slug | Use the same native reference syntax. Verify provider, model, and variant independently. |
+| `auto` or `inherit-parent` | Start a new child with an agent that has no effective model and omit the invocation override. Do not assume `general` or any custom agent is model-free. |
+| The `pstack-models.mdc` rule, `~/.cursor/rules/pstack-models.mdc` | In OpenCode, role order lives in `<config>/rules/pstack-models.md`; model choices live in `agents.<id>.model`. Find `<config>` with `opencode debug paths config`. |
+| A role value in `pstack-models.md` | With `# format: opencode-agents`, each value is an agent ID or an inheritance alias. Older lines with model references are migration inputs. Preserve panel order, duplicate seats, and cross-judge preferences. |
+
+Choose an agent with the permissions and instructions the workflow requires. To reuse a pstack profile, add the agent ID to `options.roleSeats` on the effective pstack `plugins` entry. The reserved IDs are `pstack/poteto-agent/<seat>`, `pstack/comment-sicko/<seat>`, and `pstack/readonly/<seat>`. Use lowercase letters, numbers, and single hyphens in `<seat>`. pstack blocks delegation to unregistered seats and denies their tool calls, even if they still appear as native agents.
+
+The plugin registers these profiles before OpenCode applies `agents`. Set the model and other native settings on the matching entry. If you restrict a write-capable base agent through native config, apply the same restrictions to its seats. For a separately configured native agent, use its ID in the role mapping without adding it to `roleSeats`.
+
+For a new child, OpenCode uses the explicit invocation override, then the configured agent model, then the parent model. Check the child's selected variant if it inherits the parent's model. For example, OpenCode 2.6 does not implicitly inherit OpenAI's `persistent` variant. A resumed child keeps its selected model when it continues with the same agent and no model override. Switching to a different agent can select that agent's configured model.
+
+If no native seat is configured, check the available profiles and say which fallback the workflow uses. Run setup to migrate a saved model choice to a native seat before relying on it. For a panel that requires distinct models or vendors, do not silently substitute the parent or claim a vendor check for an alias or unidentified routed model.
 
 ## setup-pstack
 
-OpenCode loads files listed in the global `instructions` array into each new session, so `setup-pstack` writes its rule to `<config>/rules/pstack-models.md` and registers it in `instructions`. Follow its steps with these changes:
+Use the following steps instead of steps 1 through 6 in the bundled `setup-pstack` skill. Keep the role labels and panel semantics from its step 5. Skip the Cursor-specific migration, family, effort-suffix, and fast-mode rules.
 
-- Detect. Read the live model catalog with `opencode api GET "/api/model?location[directory]=<abs-path>"` (using the active working directory's absolute path). Use only enabled models and their `variants[].id` values, formatted as `providerID/modelID#variant` (or `providerID/modelID` when no variant applies). Never write a Cursor slug.
-- Defaults. Map each default role to a verified `providerID/modelID#variant` from the live catalog at or below the target effort, or `inherit-parent` when no matching model is available. Keep verified user choices on reruns.
-- Write. Run `opencode debug paths config` to get `<config>`. Write `<config>/rules/pstack-models.md` with no frontmatter, keeping the comment lines, `# defaults: 3`, `# budget:`, and one line per role from step 5. Overwrite the whole file. Then append that file's absolute path to the global `instructions` array in `<config>/opencode.json` or `<config>/opencode.jsonc` without touching other entries. Never put the role lines in `AGENTS.md` or `CLAUDE.md`.
+1. **Detect.** Use the active [OpenCode model catalog](https://opencode.ai/docs/build/api/#model.list), for example `opencode api model.list --param "location[directory]=$PWD"` from the target directory. Choose enabled chat models and exact variant IDs. Everything after the first slash and before `#` is the model ID. Preserve its spelling and case.
+2. **Load.** Read `<config>/rules/pstack-models.md` if it exists. Reuse native agent IDs and verified explicit choices. Migrate an older native model reference to a named agent with that exact model. With no rule, use the bundled role defaults as a guide to model families and panel composition. Resolve candidates from the live catalog. Ask for a choice for an unavailable or unmapped value. Keep `auto`, `inherit-parent`, user-selected vendors, and panel order. Determine a routed model's vendor from verified metadata or confirmed user choices.
+3. **Budget.** Keep the skill's budget labels and target-effort policy. When the budget changes, select a verified variant at or below the target without changing the model ID. Use `tools.pstack.model_plan` in Code Mode, or `pstack_model_plan` if exposed directly. It takes ordered `seats`, each with `model`, optional `target`, and an optional `efforts` map from exact variant IDs to confirmed effort levels. Use the map when catalog settings do not specify a recognized effort. The planner reads [provider-specific catalog settings](https://opencode.ai/docs/models/#options) and skips variants whose raw request body makes effort unverifiable. [Request hooks](https://opencode.ai/docs/build/plugins/server/#provider-options) can change the effort at runtime. With no target, the planner validates and preserves the selection. Resolve any reported issue before writing. Do not assume that a custom name, `-fast`, `max`, or a Cursor effort token maps to an OpenCode variant.
+4. **Preview.** Show each role, its agent IDs in order, and their effective models. Include roles that inherit and values that need a choice. Confirm the changes before writing. Keep verified explicit choices unchanged on reruns unless the user requests a change.
+5. **Write.** Preserve unrelated JSON or JSONC fields and higher-priority configuration. Leave the generated skill and agent files alone.
+   - Set each agent's `model` and `mode: "subagent"` on its `agents` entry. Use a model reference from the active catalog.
+   - Add IDs that reuse pstack profiles to `options.roleSeats`. Reuse existing IDs and skip duplicates on reruns.
+   - Add the absolute rule path to `instructions` once. Write a plain Markdown rule with `# format: opencode-agents`, `# defaults: 3`, `# budget:`, and one line per role. Store only agent IDs or aliases on role lines. For example, `feature, refactoring: pstack/poteto-agent/feature`.
+6. **Confirm.** Inspect the effective agents and catalog in the target location after configuration reloads. Report the saved roles, any that inherit, and any unresolved selections. Do not claim a native agent was configured if another source overrides or disables it.
 
 ## Paths
 
@@ -55,7 +112,7 @@ OpenCode loads files listed in the global `instructions` array into each new ses
 | `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Install with `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'` (a `#main` entry checks for updates on startup and every 24 hours, then updates and reloads itself), or add a package/directory to `plugins` in `opencode.json(c)`. A plugin package declares its server part in `package.json` `exports`. |
 | `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md` (with `CLAUDE.md` fallback), or the `instructions` array in `opencode.json(c)`. The model rule is the exception. See Models. |
 | `https://github.com/cursor/plugins/blob/main/pstack/<path>` | `<pstack>/<path>` when that file exists. The plugin ships the skills, `docs/guide/`, and `README.md`. Read the local copy and never fetch it. Give the user the URL when they need a link. |
-| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | Run `opencode session list --format json` (scoped to the active directory / project) and read an in-scope session with `opencode session export <id>`. |
+| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | Run `opencode session list --format json` for the current project's top-level sessions. Use the [session list API](https://opencode.ai/docs/build/api/#session.list) to filter by directory or parent ID, then export an in-scope session with `opencode session export <id>`. |
 
 ## Cursor-only features
 

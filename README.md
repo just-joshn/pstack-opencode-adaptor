@@ -16,11 +16,13 @@ The plugin ID is `pstack`. To disable it by ID, add `"-pstack"` to `plugins` in 
 
 ## Use pstack
 
-1. Run `/pstack:setup-pstack` (or `/setup-pstack`) to choose models and reasoning effort for each role. It writes `<config>/rules/pstack-models.md` and adds its path to global `instructions`.
-2. Start a task with `/pstack:poteto-mode <task>`, `/poteto-mode <task>`, or `@poteto-mode <task>`.
-3. Run `/pstack:poteto-help` (or `/poteto-help`) for guidance on workflows and setup.
+1. Run `/pstack:setup-pstack` to choose models and reasoning effort for each role. It records models on native OpenCode agents and keeps the ordered role mapping in `<config>/rules/pstack-models.md`.
+2. Start a task with `/pstack:poteto-mode <task>` or `@poteto-mode <task>`.
+3. Run `/pstack:poteto-help` for guidance on workflows and setup.
 
-Every bundled skill registers as `/pstack:<id>`, plus `/<id>` when that command name is free, and can be mentioned as `@<id>`. Both plugin subagents register as `pstack/poteto-agent` and `pstack/comment-sicko`.
+If your pstack model rule still lists model references, rerun setup to move those choices to native agent settings.
+
+Prefer `/pstack:<id>` for bundled commands. Bare aliases are best effort and can be disabled with the `bareAliases` plugin option. Use `@<id>` to select the effective skill for that ID. pstack provides `pstack/poteto-agent`, `pstack/comment-sicko`, `pstack/readonly`, and `pstack/bootstrap`.
 
 See the [pstack guide](harness/pstack/opencode/docs/guide/README.md) and the [OpenCode adapter](harness/pstack/opencode/docs/harness/opencode.md) for workflow details and Cursor-to-OpenCode mappings.
 
@@ -34,7 +36,10 @@ Install the repository tools and the plugin dependencies, then run the checks:
 npm ci
 npm ci --prefix harness/pstack/opencode
 npm run check
+npm run test:adapter
 npm run test:skills
 ```
+
+`npm run test:adapter` requires OpenCode on `PATH` and starts an isolated server with fixture configuration.
 
 `npm run check` checks formatting with Oxfmt, runs type-aware linting with Oxlint, and type-checks the plugin with TypeScript. Run `npm run format` to apply formatting. The checks cover repository-owned code and skip the bundled upstream skills. The [Oxc editor integrations](https://oxc.rs/docs/guide/usage/linter/editors.html) read the same configuration from the repository root.

@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.1.0] - 2026-12-17
+
+### Added
+
+- Configure per-role models on native OpenCode agents. Rerun `/pstack:setup-pstack` to migrate saved model references and choose variants within a reasoning budget.
+- Use `pstack/readonly` for research with restricted tools and `pstack/bootstrap` to move an idle child into a worktree pinned to a commit.
+- Disable bare command aliases with `options.bareAliases: false`. Namespaced `/pstack:<id>` commands remain available.
+
+### Fixed
+
+- Prevent unregistered pstack role seats from falling back to default tool permissions when project plugin options replace global options. Read-only skill opt-ins accept exact IDs with spaces.
+- Preserve exact model and variant IDs, including spaces. Use provider-specific reasoning controls and account for raw request overrides when selecting a variant within budget.
+- Document how to verify the worker and model before resuming a moved child, including how to preserve the parent's model and send attachments through the destination API.
+
 ## [4.0.0] - 2026-12-12
 
 ### Breaking changes

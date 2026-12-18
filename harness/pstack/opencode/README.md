@@ -26,7 +26,7 @@ opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harnes
 
 a `#main` entry checks for updates on startup and every 24 hours, then updates and reloads itself.
 
-opencode registers `/pstack:<id>` for every skill (plus `/<id>` when free) and `pstack/` for the plugin agents, so `/poteto-mode` is `/pstack:poteto-mode` or `/poteto-mode`. the [opencode adapter](./docs/harness/opencode.md) maps every other cursor name. in opencode, `/pstack:setup-pstack` writes your model choices to `<config>/rules/pstack-models.md` and adds it to `instructions`, and a step that needs a cursor-only feature, such as bugbot or automations webhooks, is skipped with a one-line note.
+in opencode, prefer `/pstack:<id>` for pstack commands. bare aliases are best effort. `/pstack:setup-pstack` configures native agent models and writes the role mapping to `<config>/rules/pstack-models.md`. the [opencode adapter](./docs/harness/opencode.md) explains the mappings and how to handle cursor-only features.
 
 opencode installs a generated copy of pstack, including this readme and the guide, from [`harness/pstack/opencode/`](https://github.com/just-joshn/pstack-opencode-adaptor/tree/main/harness/pstack/opencode) at the repository root. after you change the generator or hand-written files, run `node scripts/generate-pstack-harness-trees.mjs` from the repository root and commit the result. ci fails while the generated copy is out of date.
 

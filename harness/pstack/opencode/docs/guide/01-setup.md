@@ -12,7 +12,7 @@ In a Cursor chat, run:
 
 Cursor confirms the plugin is installed.
 
-In OpenCode, run `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'`. OpenCode registers `/pstack:<id>` for every skill (plus `/<id>` when free), such as `/pstack:setup-pstack`, which writes its model rule to `<config>/rules/pstack-models.md` and adds it to `instructions`. The [OpenCode adapter](../harness/opencode.md) covers the other differences.
+In OpenCode, run `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'`. Prefer `/pstack:<id>` for pstack commands. Bare aliases are best effort. Run `/pstack:setup-pstack` to configure native agent models and write the role mapping to `<config>/rules/pstack-models.md`. The [OpenCode adapter](../harness/opencode.md) covers setup and the other differences.
 
 ## Pick your models
 

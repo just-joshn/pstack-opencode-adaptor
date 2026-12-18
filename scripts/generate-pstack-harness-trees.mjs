@@ -46,6 +46,7 @@ const HAND_WRITTEN = [
   "package-lock.json",
   "tsconfig.json",
   "src/index.ts",
+  "src/model-plan.ts",
   "docs/harness/opencode.md",
   "skills/deslop/SKILL.md",
   "skills/control-cli/SKILL.md",
@@ -91,7 +92,7 @@ const INSTALL_REPLACEMENTS = [
       "",
       "a `#main` entry checks for updates on startup and every 24 hours, then updates and reloads itself.",
       "",
-      "opencode registers `/pstack:<id>` for every skill (plus `/<id>` when free) and `pstack/` for the plugin agents, so `/poteto-mode` is `/pstack:poteto-mode` or `/poteto-mode`. the [opencode adapter](./docs/harness/opencode.md) maps every other cursor name. in opencode, `/pstack:setup-pstack` writes your model choices to `<config>/rules/pstack-models.md` and adds it to `instructions`, and a step that needs a cursor-only feature, such as bugbot or automations webhooks, is skipped with a one-line note.",
+      "in opencode, prefer `/pstack:<id>` for pstack commands. bare aliases are best effort. `/pstack:setup-pstack` configures native agent models and writes the role mapping to `<config>/rules/pstack-models.md`. the [opencode adapter](./docs/harness/opencode.md) explains the mappings and how to handle cursor-only features.",
       "",
       "opencode installs a generated copy of pstack, including this readme and the guide, from [`harness/pstack/opencode/`](https://github.com/just-joshn/pstack-opencode-adaptor/tree/main/harness/pstack/opencode) at the repository root. after you change the generator or hand-written files, run `node scripts/generate-pstack-harness-trees.mjs` from the repository root and commit the result. ci fails while the generated copy is out of date.",
     ].join("\n"),
@@ -100,7 +101,7 @@ const INSTALL_REPLACEMENTS = [
     path: "docs/guide/01-setup.md",
     find: "In Claude Code, run `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. Claude Code prefixes plugin commands, so each command in this guide takes a `pstack:` prefix there, such as `/pstack:setup-pstack`, which writes its model rule to `~/.claude/rules/pstack-models.md`. The [Claude Code adapter](../harness/claude-code.md) covers the other differences.",
     replace:
-      "In OpenCode, run `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'`. OpenCode registers `/pstack:<id>` for every skill (plus `/<id>` when free), such as `/pstack:setup-pstack`, which writes its model rule to `<config>/rules/pstack-models.md` and adds it to `instructions`. The [OpenCode adapter](../harness/opencode.md) covers the other differences.",
+      "In OpenCode, run `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'`. Prefer `/pstack:<id>` for pstack commands. Bare aliases are best effort. Run `/pstack:setup-pstack` to configure native agent models and write the role mapping to `<config>/rules/pstack-models.md`. The [OpenCode adapter](../harness/opencode.md) covers setup and the other differences.",
   },
   {
     path: "skills/poteto-help/SKILL.md",
