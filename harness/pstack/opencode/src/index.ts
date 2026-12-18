@@ -1,17 +1,16 @@
 import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import { type Agent, Plugin, Skill } from "@opencode/plugin"
+import { type Agent, Model, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
+import { decodeReviewers, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const root = new URL("../", import.meta.url)
 const adapter = fileURLToPath(new URL("docs/harness/opencode.md", root))
 const worker = fileURLToPath(new URL("skills/poteto-mode/worker.md", root))
 const bootstrap = "pstack/bootstrap"
-const readonlyAgent = "pstack/readonly"
 const denyAll = { action: "*", resource: "*", effect: "deny" } as const
 const readonlyActions = ["read", "glob", "grep"]
-const seatID = /^(pstack\/[^/]+)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/
 
 type AgentProfile = {
   description: string
@@ -136,17 +135,16 @@ export default Plugin.define({
       const match = seatID.exec(id)
       if (!match) continue
       const [, profile, seat] = match
-      if (profile === bootstrap) continue
       const template = profiles.get(profile)
       if (!template) continue
       profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
     }
     const missingSeat = (id: string) => {
       const match = seatID.exec(id)
-      return match !== null && match[1] !== bootstrap && profiles.has(match[1]) && !profiles.has(id)
+      return match !== null && !profiles.has(id)
     }
     const isReadOnly = (agent: string | undefined) =>
-      agent === readonlyAgent || (agent?.startsWith(`${readonlyAgent}/`) && profiles.has(agent))
+      agent !== undefined && isReviewer(agent) && profiles.has(agent)
     const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
       if (agent === bootstrap) return false
       return (
@@ -157,13 +155,26 @@ export default Plugin.define({
           resources.every((id) => skillIDs.includes(id)))
       )
     }
+    const reviewers = decodeReviewers(ctx.options.readonlyAgents ?? {})
     await ctx.agent.transform((editor) => {
       for (const [id, profile] of profiles) {
+        const settings = isReadOnly(id) ? reviewers[id] : undefined
+        if (settings?.disabled) continue
         editor.update(id, (agent) => {
           agent.mode = "subagent"
-          agent.description = profile.description
-          agent.system = profile.system
+          agent.description = settings?.description ?? profile.description
+          agent.system = settings?.system ?? profile.system
           if (profile.permissions) agent.permissions.push(...profile.permissions)
+          if (!settings) return
+          if (settings.model) {
+            const { providerID, model, variant } = settings.model
+            agent.model = Model.Ref.make({ providerID, id: model, variant })
+          }
+          if (settings.hidden !== undefined) agent.hidden = settings.hidden
+          if (settings.steps) agent.steps = settings.steps
+          if (settings.color) agent.color = settings.color
+          if (settings.request) Object.assign(agent.request, settings.request)
+          if (settings.permissions) agent.permissions.push(...settings.permissions)
         })
       }
     })

@@ -328,7 +328,7 @@ const reader = "pstack/readonly/research";
 const runner = "pstack/poteto-agent/runner";
 const target = fileURLToPath(pkg);
 const setup = (file, plan, action = "--apply") =>
-  execFileSync(process.execPath, [fileURLToPath(new URL("src/setup.ts", pkg)), file, target, action], {
+  execFileSync(process.execPath, [fileURLToPath(new URL("src/setup.mjs", pkg)), file, target, action], {
     input: JSON.stringify(plan),
     encoding: "utf8",
     stdio: "pipe",
@@ -369,12 +369,54 @@ test("setup validates the whole change before publishing JSONC and keeps reruns 
   assert.match(saved, /\/\/ keep this/);
   assert.match(saved, /"other"/);
   assert.match(saved, /"memo.md"/);
+  assert.ok(saved.includes(join(dir, "rules/pstack-models.md")));
   assert.match(saved, /"package"/);
   assert.doesNotMatch(saved, /"spec"/);
   const rule = await readFile(join(dir, "rules/pstack-models.md"), "utf8");
   assert.ok(rule.includes(`arena runners: ${runner}, ${runner}\n`));
   setup(file, plan);
   assert.equal(await readFile(file, "utf8"), saved);
+});
+
+test("repair removes legacy native reviewers without replacing choices or touching unrelated agents", async () => {
+  const file = join(scratch, "repair.json");
+  const other = { model: "fixture/reader", mode: "subagent" };
+  const original = {
+    plugins: [{ package: target, options: { bareAliases: false, roleSeats: [reader] } }],
+    agents: { [reader]: { ...other, system: customSystem }, "pstack/readonly": other, other },
+  };
+  await writeFile(file, JSON.stringify(original));
+  setup(file, {}, "--repair");
+  const repaired = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(repaired.agents, { other });
+  assert.equal(repaired.plugins[0].options.bareAliases, false);
+  assert.equal(repaired.plugins[0].options.readonlyAgents[reader].system, customSystem);
+  assert.deepEqual(repaired.plugins[0].options.readonlyAgents["pstack/readonly"], other);
+  for (const plugins of [
+    [{ spec: target }],
+    [target, target],
+    [target, "-pstack"],
+    [{ package: target, options: { roleSeats: "bad" } }],
+  ]) {
+    const text = JSON.stringify({ ...original, plugins });
+    await writeFile(file, text);
+    assert.throws(() => setup(file, {}, "--repair"));
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+});
+
+test("setup refuses to publish a restricted Arena runner or a malformed plugin entry", async () => {
+  const file = join(scratch, "restricted.json");
+  for (const original of [
+    { plugins: [target], agents: { [runner]: { permissions: [{ action: "edit", resource: "*", effect: "deny" }] } } },
+    { plugins: [{ package: target, spec: target }] },
+  ]) {
+    const text = JSON.stringify(original);
+    await writeFile(file, text);
+    assert.throws(() => setup(file, plan, "--preview"));
+    assert.throws(() => setup(file, plan));
+    assert.equal(await readFile(file, "utf8"), text);
+  }
 });
 
 test("a migrated reviewer cannot write on cold start, disable, broken install or restore", async () => {

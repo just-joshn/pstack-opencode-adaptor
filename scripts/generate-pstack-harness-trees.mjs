@@ -47,6 +47,8 @@ const HAND_WRITTEN = [
   "tsconfig.json",
   "src/index.ts",
   "src/model-plan.ts",
+  "src/seats.mjs",
+  "src/setup.mjs",
   "docs/harness/opencode.md",
   "skills/deslop/SKILL.md",
   "skills/control-cli/SKILL.md",
@@ -67,6 +69,12 @@ const SKILL_FRONTMATTER_KEYS = new Set([
 
 // Replace upstream's three Claude Code install passages with OpenCode equivalents and fail if any is missing.
 const INSTALL_REPLACEMENTS = [
+  {
+    path: "skills/setup-pstack/SKILL.md",
+    find: "Write `~/.cursor/rules/pstack-models.mdc`, an always-applied rule that sets pstack's model per role.",
+    replace:
+      "In OpenCode, follow the adapter's setup-pstack section for every setup and migration. Use its bundled `src/setup.mjs` helper for preview and writes. Never hand-edit live config. Arena runners need write access. Keep read-only reviewers in the plugin options. The Cursor steps below supply defaults only.",
+  },
   {
     path: "README.md",
     find: [

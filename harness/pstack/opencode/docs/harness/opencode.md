@@ -83,12 +83,14 @@ A worktree separates the checkout and working directory. The child still shares 
 | `claude-<family>-<version>-<effort>[-fast]`, such as `claude-opus-5-5-xhigh` | Choose an exact catalog model and variant for the native agent. Never rewrite or pass a Cursor slug. |
 | A `gemini-*`, `grok-*`, `gpt-*`, or other non-Claude slug | Use the same native reference syntax. Verify provider, model, and variant independently. |
 | `auto` or `inherit-parent` | Start a new child with an agent that has no effective model and omit the invocation override. Do not assume `general` or any custom agent is model-free. |
-| The `pstack-models.mdc` rule, `~/.cursor/rules/pstack-models.mdc` | In OpenCode, role order lives in `<config>/rules/pstack-models.md`; model choices live in `agents.<id>.model`. Find `<config>` with `opencode debug paths config`. |
+| The `pstack-models.mdc` rule, `~/.cursor/rules/pstack-models.mdc` | In OpenCode, role order lives in `<config>/rules/pstack-models.md`. Models live in `agents.<id>.model` for writers and `options.readonlyAgents.<id>.model` on the plugin entry for reviewers. Find `<config>` with `opencode debug paths config`. |
 | A role value in `pstack-models.md` | With `# format: opencode-agents`, each value is an agent ID or an inheritance alias. Older lines with model references are migration inputs. Preserve panel order, duplicate seats, and cross-judge preferences. |
 
 Choose an agent with the permissions and instructions the workflow requires. To reuse a pstack profile, add the agent ID to `options.roleSeats` on the effective pstack `plugins` entry. The reserved IDs are `pstack/poteto-agent/<seat>`, `pstack/comment-sicko/<seat>`, and `pstack/readonly/<seat>`. Use lowercase letters, numbers, and single hyphens in `<seat>`. pstack blocks delegation to unregistered seats and denies their tool calls, even if they still appear as native agents.
 
-The plugin registers these profiles before OpenCode applies `agents`. Set the model and other native settings on the matching entry. If you restrict a write-capable base agent through native config, apply the same restrictions to its seats. For a separately configured native agent, use its ID in the role mapping without adding it to `roleSeats`.
+Keep `pstack/readonly` and its seats out of native `agents` in every config layer. OpenCode creates independent agents for those entries even when pstack cannot load. A model-only entry then has default write access. Setup moves existing reviewer settings, including custom prompts, to `options.readonlyAgents`. The plugin alone registers these reviewers. Include both `roleSeats` and `readonlyAgents` when overriding the plugin entry. If a different config still defines a native reviewer, stop and repair that config before delegating.
+
+For a writer, set native settings on the matching `agents` entry. If you restrict a write-capable base agent through native config, apply the same restrictions to its seats. Use independent native agent IDs in the rule without adding them to `roleSeats`.
 
 For a new child, OpenCode uses the explicit invocation override, then the configured agent model, then the parent model. Check the child's selected variant if it inherits the parent's model. For example, OpenCode 2.6 does not implicitly inherit OpenAI's `persistent` variant. A resumed child keeps its selected model when it continues with the same agent and no model override. Switching to a different agent can select that agent's configured model.
 
@@ -101,12 +103,39 @@ Use the following steps instead of steps 1 through 6 in the bundled `setup-pstac
 1. **Detect.** Use the active [OpenCode model catalog](https://opencode.ai/docs/build/api/#model.list), for example `opencode api model.list --param "location[directory]=$PWD"` from the target directory. Choose enabled chat models and exact variant IDs. Everything after the first slash and before `#` is the model ID. Preserve its spelling and case.
 2. **Load.** Read `<config>/rules/pstack-models.md` if it exists. Reuse native agent IDs and verified explicit choices. Migrate an older native model reference to a named agent with that exact model. With no rule, use the bundled role defaults as a guide to model families and panel composition. Resolve candidates from the live catalog. Ask for a choice for an unavailable or unmapped value. Keep `auto`, `inherit-parent`, user-selected vendors, and panel order. Determine a routed model's vendor from verified metadata or confirmed user choices.
 3. **Budget.** Keep the skill's budget labels and target-effort policy. When the budget changes, select a verified variant at or below the target without changing the model ID. Use `tools.pstack.model_plan` in Code Mode, or `pstack_model_plan` if exposed directly. It takes ordered `seats`, each with `model`, optional `target`, and an optional `efforts` map from exact variant IDs to confirmed effort levels. Use the map when catalog settings do not specify a recognized effort. The planner reads [provider-specific catalog settings](https://opencode.ai/docs/models/#options) and skips variants whose raw request body makes effort unverifiable. [Request hooks](https://opencode.ai/docs/build/plugins/server/#provider-options) can change the effort at runtime. With no target, the planner validates and preserves the selection. Resolve any reported issue before writing. Do not assume that a custom name, `-fast`, `max`, or a Cursor effort token maps to an OpenCode variant.
-4. **Preview.** Show each role, its agent IDs in order, and their effective models. Include roles that inherit and values that need a choice. Confirm the changes before writing. Keep verified explicit choices unchanged on reruns unless the user requests a change.
-5. **Write.** Preserve unrelated JSON or JSONC fields and higher-priority configuration. Leave the generated skill and agent files alone.
-   - Set each agent's `model` and `mode: "subagent"` on its `agents` entry. Use a model reference from the active catalog.
-   - Add IDs that reuse pstack profiles to `options.roleSeats`. Reuse existing IDs and skip duplicates on reruns.
-   - Add the absolute rule path to `instructions` once. Write a plain Markdown rule with `# format: opencode-agents`, `# defaults: 3`, `# budget:`, and one line per role. Store only agent IDs or aliases on role lines. For example, `feature, refactoring: pstack/poteto-agent/feature`.
-6. **Confirm.** Inspect the effective agents and catalog in the target location after configuration reloads. Report the saved roles, any that inherit, and any unresolved selections. Do not claim a native agent was configured if another source overrides or disables it.
+4. **Preview.** Use `pstack/poteto-agent/<seat>` for Arena runners. They need to create files. Use separate `pstack/readonly/<seat>` IDs for judges and reviewers, even for the same model. If a saved runner is read-only, propose a writer with the same model. Never widen the reviewer's permissions. Run the helper below with `--preview`. Show roles, ordered IDs, capabilities, inheritance and effective models. Check existing runners' effective edit permissions in the target location. Confirm before writing.
+5. **Write.** For fresh setup, migration and reruns, pass the confirmed plan to the same helper with `--apply`. Never patch the live config or rule by hand. Stop on any error. The helper validates the plugin entry and stages changes beside their destinations. It replaces the config in one rename and restores it if publishing the rule fails.
+6. **Confirm.** Wait for one active `pstack` at the target directory after reload. Inspect effective agents and models. Use idle sessions and `POST /api/session/<id>/permission` with `{"action":"edit","resources":["candidate.txt"]}` to verify writers can produce artifacts and reviewers deny edits. Also verify reviewers deny `shell` and `execute`. Report any unresolved or overridden choices. Keep workers idle until verification succeeds.
+
+Run `node "<pstack>/src/setup.mjs" "<config>/opencode.jsonc" "<exact package string>" --preview` with the plan on standard input. Use the actual `.json` or `.jsonc` file containing the plugin. Match its installed directory or Git target exactly. Use all nine role labels with arrays of IDs or aliases. Include every newly selected pstack seat in `models`. For example, substitute verified models in this plan:
+
+```json
+{
+  "budget": "small",
+  "roles": {
+    "feature, refactoring": ["pstack/poteto-agent/main"],
+    "bug-fix": ["pstack/poteto-agent/main"],
+    "perf-issue": ["auto"],
+    "hillclimb": ["inherit-parent"],
+    "judgment and prose": ["auto"],
+    "arena runners": ["pstack/poteto-agent/main", "pstack/poteto-agent/other"],
+    "arena cross-judge pool": ["pstack/readonly/other"],
+    "swarm workers": ["pstack/poteto-agent/main"],
+    "interrogate reviewers": ["pstack/readonly/other"]
+  },
+  "models": {
+    "pstack/poteto-agent/main": "provider/model#medium",
+    "pstack/poteto-agent/other": "another/model",
+    "pstack/readonly/other": "another/model"
+  }
+}
+```
+
+For an existing installation, `--repair` takes no input. It moves legacy native reviewer entries into the matching plugin entry without changing the role rule or registering new seats. For one reviewer the plugin entry looks like this:
+
+```json
+{"package":"/installed/pstack","options":{"roleSeats":["pstack/readonly/other"],"readonlyAgents":{"pstack/readonly/other":{"mode":"subagent","model":"another/model"}}}}
+```
 
 ## Paths
 
