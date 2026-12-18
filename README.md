@@ -12,6 +12,20 @@ opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harnes
 
 A `#main` entry checks for updates on startup and every 24 hours, installs newer versions automatically, and reloads the plugin.
 
+### Check that pstack is ready
+
+OpenCode loads plugins separately for each project directory, and only after the first request for that directory. Until then, `opencode plugin list` prints `No plugins found` and `opencode plugin check` prints `No package plugins found`, even when pstack is installed. This also happens after a restart. Don't take an empty list as proof that the install failed.
+
+Instead, ask about the directory you will work in, and repeat the request until `data` is no longer empty:
+
+```sh
+opencode api plugin.list --param "location[directory]=$PWD"
+```
+
+pstack is ready when the list has a `pstack` entry with `"status":"active"`. A `"failed"` entry means the plugin did not load. Its `error` says why, for example `Duplicate plugin ID: pstack` when two `plugins` entries point to pstack.
+
+From a checkout of this repository, `node scripts/check-readiness.mjs` runs that check for you. It waits up to 30 seconds and exits with 0 when pstack is active, 1 when pstack is missing, failed, duplicated or not loaded in time, and 2 when OpenCode can't be run or answers with something unexpected. Options: `--directory <dir>` (default: the current directory), `--server <url>`, `--timeout <ms>`, and `--id <plugin-id>`. Set `OPENCODE_BIN` to use a different `opencode` binary.
+
 The plugin ID is `pstack`. To disable it by ID, add `"-pstack"` to `plugins` in `opencode.json(c)`.
 
 ## Use pstack

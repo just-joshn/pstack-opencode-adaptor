@@ -12,7 +12,10 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const builtin = { id: "opencode.agent", source: { type: "builtin" }, state: { status: "active" } };
 const pstack = (state) => ({ id: "pstack", source: { type: "local", path: "/p" }, state });
-const failedLoad = { source: { type: "local", path: "/bad" }, state: { status: "failed", error: "Plugin failed to load" } };
+const failedLoad = {
+  source: { type: "local", path: "/bad" },
+  state: { status: "failed", error: "Plugin failed to load" },
+};
 
 let fakes = 0;
 // A fake `opencode` that answers each `api plugin.list` call with the next scripted reply and logs its arguments.
@@ -35,7 +38,14 @@ process.stdout.write(typeof r === "string" ? r : JSON.stringify({ location: { di
 `,
   );
   chmodSync(bin, 0o755);
-  return { bin, calls: () => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) };
+  return {
+    bin,
+    calls: () =>
+      readFileSync(join(dir, "calls.log"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l)),
+  };
 }
 
 function run(bin, args = []) {
@@ -90,7 +100,9 @@ test("reports a plugin that failed to load, with its source", async () => {
 });
 
 test("reports duplicate pstack entries even when one is active", async () => {
-  const f = fake([[builtin, pstack({ status: "active" }), pstack({ status: "failed", error: "Duplicate plugin ID: pstack" })]]);
+  const f = fake([
+    [builtin, pstack({ status: "active" }), pstack({ status: "failed", error: "Duplicate plugin ID: pstack" })],
+  ]);
   const r = await run(f.bin);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /Duplicate plugin ID: pstack/);
