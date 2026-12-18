@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
-const check = join(dirname(fileURLToPath(import.meta.url)), "check-readiness.mjs");
+const check = fileURLToPath(new URL("../harness/pstack/opencode/scripts/check-readiness.mjs", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "pstack-readiness-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -18,7 +18,6 @@ const failedLoad = {
 };
 
 let fakes = 0;
-// A fake `opencode` that answers each `api plugin.list` call with the next scripted reply and logs its arguments.
 function fake(replies) {
   const dir = join(scratch, String(fakes++));
   const bin = join(dir, "opencode");
@@ -106,6 +105,12 @@ test("reports duplicate pstack entries even when one is active", async () => {
   const r = await run(f.bin);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /Duplicate plugin ID: pstack/);
+});
+
+test("an unrelated plugin failure cannot hide active pstack", async () => {
+  const f = fake([[builtin, pstack({ status: "active" }), { ...failedLoad, id: "other" }]]);
+  const r = await run(f.bin);
+  assert.equal(r.code, 0, r.stderr);
 });
 
 test("reports a missing opencode binary", async () => {

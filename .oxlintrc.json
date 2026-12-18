@@ -25,6 +25,7 @@
     "harness/pstack/*",
     "!harness/pstack/opencode/",
     "harness/pstack/opencode/*",
-    "!harness/pstack/opencode/src/"
+    "!harness/pstack/opencode/src/",
+    "!harness/pstack/opencode/scripts/"
   ]
 }

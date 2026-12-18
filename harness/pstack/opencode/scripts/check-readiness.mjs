@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Waits until OpenCode has loaded plugins for a directory, then reports whether pstack is active there.
 // The first plugin.list request for a location returns an empty list while OpenCode activates that location,
 // so an empty answer means "not loaded yet", not "not installed".
 // Exit codes: 0 active, 1 missing/failed/duplicate/timed out, 2 usage or OpenCode errors.
@@ -24,10 +23,11 @@ try {
 } catch (error) {
   fail(2, `${error.message}\n${usage}`);
 }
-const directory = options.directory.startsWith("/") ? options.directory : resolve(options.directory);
+const directory = resolve(options.directory);
 const timeout = Number(options.timeout);
 const interval = Number(options.interval);
-if (!(timeout > 0 && interval > 0)) fail(2, usage);
+if (![timeout, interval].every((value) => Number.isSafeInteger(value) && value > 0 && value <= 2147483647))
+  fail(2, usage);
 
 const bin = process.env.OPENCODE_BIN || "opencode";
 const args = ["api", "plugin.list", "--param", `location[directory]=${directory}`];
@@ -40,7 +40,7 @@ for (;;) {
   if (plugins.length > 0) {
     loaded = true;
     const problems = plugins
-      .filter((p) => p.source?.type !== "builtin" && p.state?.status === "failed")
+      .filter((p) => p.source?.type !== "builtin" && p.state?.status === "failed" && (!p.id || p.id === options.id))
       .map((p) => `${p.id ?? "unknown plugin"} failed: ${p.state.error ?? "unknown error"} (${source(p)})`);
     if (problems.length > 0) fail(1, problems.join("\n"));
     const matches = plugins.filter((p) => p.id === options.id);
@@ -51,7 +51,8 @@ for (;;) {
     }
   }
   if (Date.now() >= deadline) break;
-  await new Promise((r) => setTimeout(r, interval));
+  await new Promise((r) => setTimeout(r, Math.min(interval, deadline - Date.now())));
+  if (Date.now() >= deadline) break;
 }
 fail(
   1,
@@ -62,8 +63,9 @@ fail(
 
 function list() {
   return new Promise((done) => {
-    execFile(bin, args, { timeout: Math.max(5000, interval) }, (error, stdout, stderr) => {
+    execFile(bin, args, { timeout: Math.max(1, deadline - Date.now()) }, (error, stdout, stderr) => {
       if (error) {
+        if (error.killed) return done([]);
         if (error.code === "ENOENT") fail(2, `could not run ${bin}: not found`);
         fail(2, `${bin} ${args.join(" ")} failed: ${(stderr || error.message).trim()}`);
       }

@@ -14,9 +14,9 @@ A `#main` entry checks for updates on startup and every 24 hours, installs newer
 
 ### Check that pstack is ready
 
-OpenCode loads plugins separately for each project directory, and only after the first request for that directory. Until then, `opencode plugin list` prints `No plugins found` and `opencode plugin check` prints `No package plugins found`, even when pstack is installed. This also happens after a restart. Don't take an empty list as proof that the install failed.
+The first request for a directory starts plugin activation. On OpenCode 2.5.1 and 2.6.4, `opencode plugin list` can print `No plugins found` and `opencode plugin check` can print `No package plugins found` immediately after installation or restart. [OpenCode tracks this behavior upstream](https://github.com/anomalyco/opencode/issues/54654).
 
-Instead, ask about the directory you will work in, and repeat the request until `data` is no longer empty:
+Ask about the directory you will work in. Repeat until `pstack` is active or reports a failure:
 
 ```sh
 opencode api plugin.list --param "location[directory]=$PWD"
@@ -24,17 +24,28 @@ opencode api plugin.list --param "location[directory]=$PWD"
 
 pstack is ready when the list has a `pstack` entry with `"status":"active"`. A `"failed"` entry means the plugin did not load. Its `error` says why, for example `Duplicate plugin ID: pstack` when two `plugins` entries point to pstack.
 
-From a checkout of this repository, `node scripts/check-readiness.mjs` runs that check for you. It waits up to 30 seconds and exits with 0 when pstack is active, 1 when pstack is missing, failed, duplicated or not loaded in time, and 2 when OpenCode can't be run or answers with something unexpected. Options: `--directory <dir>` (default: the current directory), `--server <url>`, `--timeout <ms>`, and `--id <plugin-id>`. Set `OPENCODE_BIN` to use a different `opencode` binary.
+From the repository, run `node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"`. The same script ships under `scripts/` in the installed package. It waits up to 30 seconds. Exit 0 means active, 1 means missing, failed, duplicated or timed out, and 2 signals a CLI or response error. Use `--server <url>` for a private server and `--timeout <ms>` to change the deadline.
 
-The plugin ID is `pstack`. To disable it by ID, add `"-pstack"` to `plugins` in `opencode.json(c)`.
+### Upgrade or disable safely
+
+**Before trusting a reviewer from an older setup, rerun `/pstack:setup-pstack`.** A native `agents["pstack/readonly/..."]` entry with just a model can still write when the plugin is disabled or fails to load. Updating the plugin alone cannot remove those independent agents. Check global and project configuration, including native agent files.
+
+Setup now stores reviewers in the plugin's `options.readonlyAgents`. Without pstack those seats disappear. To migrate just the reviewer entries in a config that declares the plugin, run this from the repository with the exact installed package string and actual config filename:
+
+```sh
+node harness/pstack/opencode/src/setup.mjs "$(opencode debug paths config)/opencode.jsonc" \
+  'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode' --repair
+```
+
+Confirm that no native config still defines `pstack/readonly` or its seats. To disable the plugin, add `"-pstack"` to `plugins` in `opencode.json(c)`. Independently configured writers remain available.
 
 ## Use pstack
 
-1. Run `/pstack:setup-pstack` to choose models and reasoning effort for each role. It records models on native OpenCode agents and keeps the ordered role mapping in `<config>/rules/pstack-models.md`.
+1. Run `/pstack:setup-pstack` with Node 22.18 or later to choose models and reasoning effort. Setup keeps the ordered role mapping in `<config>/rules/pstack-models.md`. Arena runners need write-capable agents. Judges can use read-only seats.
 2. Start a task with `/pstack:poteto-mode <task>` or `@poteto-mode <task>`.
 3. Run `/pstack:poteto-help` for guidance on workflows and setup.
 
-If your pstack model rule still lists model references, rerun setup to move those choices to native agent settings.
+If your pstack model rule still lists model references, rerun setup to move those choices to named agents.
 
 Prefer `/pstack:<id>` for bundled commands. Bare aliases are best effort and can be disabled with the `bareAliases` plugin option. Use `@<id>` to select the effective skill for that ID. pstack provides `pstack/poteto-agent`, `pstack/comment-sicko`, `pstack/readonly`, and `pstack/bootstrap`.
 
@@ -51,9 +62,10 @@ npm ci
 npm ci --prefix harness/pstack/opencode
 npm run check
 npm run test:adapter
+npm run test:helpers
 npm run test:skills
 ```
 
-`npm run test:adapter` requires OpenCode on `PATH` and starts an isolated server with fixture configuration.
+`npm run test:adapter` requires OpenCode on `PATH` and starts an isolated server with a loopback model provider. `npm run test:helpers` requires Git, Bash and `jq`.
 
 `npm run check` checks formatting with Oxfmt, runs type-aware linting with Oxlint, and type-checks the plugin with TypeScript. Run `npm run format` to apply formatting. The checks cover repository-owned code and skip the bundled upstream skills. The [Oxc editor integrations](https://oxc.rs/docs/guide/usage/linter/editors.html) read the same configuration from the repository root.

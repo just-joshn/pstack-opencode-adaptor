@@ -79,11 +79,6 @@ now=$(date +%s)
 oc_server=()
 [ -n "${PSTACK_OPENCODE_SERVER:-}" ] && oc_server=(--server "$PSTACK_OPENCODE_SERVER")
 
-# Newest OpenCode session, child sessions included, whose directory is exactly
-# $1. Prints "<epoch-seconds> <busy:0|1> <id>[<parent]" or "none"; returns 1
-# when the evidence is missing or unreadable. The list is newest first, so the
-# first page of one answers the question; an empty page that still offers a
-# next cursor is not trusted.
 newest_session() {
 	command -v opencode >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
 	local raw
@@ -118,7 +113,7 @@ for wt in "${wts[@]:1}"; do
 	# rename or copy carries its source path as one extra record. A failed read
 	# is unknown, never clean.
 	tracked=0; untracked=0; skip=
-	if git -C "$wt" status --porcelain=v1 -z >"$status" 2>/dev/null; then
+	if git -C "$wt" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none >"$status" 2>/dev/null; then
 		while IFS= read -r -d '' rec; do
 			if [ -n "$skip" ]; then skip=; continue; fi
 			if [ "${rec:0:2}" = '??' ]; then untracked=$((untracked + 1)); continue; fi
@@ -142,7 +137,6 @@ for wt in "${wts[@]:1}"; do
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	# Newest OpenCode session in this worktree, under its listed and real path.
 	last=none; sess=-; recent=no
 	real=$(cd "$wt" 2>/dev/null && pwd -P)
 	[ "$real" = "$wt" ] && real=
@@ -162,7 +156,7 @@ for wt in "${wts[@]:1}"; do
 			if [ "$recent" = unknown ]; then bucket=verify-unknown-chat
 			elif [ "$recent" = yes ]; then bucket=verify-recent-chat
 			elif [ "$dirty" != clean ]; then bucket=review-untracked
-			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=safe
+			elif [ "$merged" = YES ] || [[ "$pr" = */merged ]]; then bucket=safe
 			else bucket=review; fi ;;
 		esac ;;
 	esac

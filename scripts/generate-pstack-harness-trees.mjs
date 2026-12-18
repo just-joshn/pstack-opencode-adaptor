@@ -40,8 +40,6 @@ Cursor uses \`pstack/\` directly, and OpenCode installs \`${TREE}/\`. The tree l
 After editing the generator or hand-written files, run \`${COMMAND}\` from the repository root and commit the result.
 `;
 
-// Hand-written OpenCode replacements for upstream files. Upstream must still ship each one, so a rename or removal upstream fails loudly.
-// The worktree audit reads OpenCode sessions instead of Cursor transcripts and parses Git output NUL-delimited, and its playbook matches.
 const OVERRIDES = ["skills/poteto-mode/scripts/worktree-audit.sh", "skills/poteto-mode/playbooks/worktree-cleanup.md"];
 
 // List every hand-written file in harness/pstack/opencode/ so the generator reads them in place and never rewrites them.
@@ -53,6 +51,7 @@ const HAND_WRITTEN = [
   "src/model-plan.ts",
   "src/seats.mjs",
   "src/setup.mjs",
+  "scripts/check-readiness.mjs",
   "docs/harness/opencode.md",
   "skills/deslop/SKILL.md",
   "skills/control-cli/SKILL.md",
@@ -126,7 +125,6 @@ const INSTALL_REPLACEMENTS = [
 
 // Node 26 prints a source frame to stderr when a synchronously evaluated ES module throws, even if the import is caught.
 // Load statechart views through a module with top-level await so evaluation is asynchronous and the CLI prints only the error.
-// Each find must appear exactly `count` times upstream or generation fails.
 const STATECHART_WORKER = "skills/statechart/scripts/worker.ts";
 const SOURCE_REPLACEMENTS = [
   {
@@ -243,7 +241,6 @@ try {
   const SKILLS = join(PSTACK, "skills");
   const TREE_DIR = join(OUT, TREE);
 
-  // Fail if upstream adds a non-override HAND_WRITTEN path, drops an override, or a hand-written file is missing.
   for (const rel of HAND_WRITTEN) {
     const override = OVERRIDES.includes(rel);
     if (override && !existsSync(join(PSTACK, rel))) {
@@ -260,7 +257,6 @@ try {
     }
   }
 
-  // Copy the hand-written OpenCode adapter and overrides into the temporary upstream tree before building.
   for (const rel of [ADAPTER, ...OVERRIDES]) {
     mkdirSync(dirname(join(PSTACK, rel)), { recursive: true });
     copyFileSync(join(TREE_DIR, rel), join(PSTACK, rel));

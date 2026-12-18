@@ -1,4 +1,3 @@
-// Behavioral tests for the OpenCode worktree audit against real Git fixtures and a stub `opencode` CLI.
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -35,7 +34,6 @@ function git(cwd, ...args) {
   });
 }
 
-// A repository on main with one commit, plus a stub bin directory that shadows opencode, gh, and origin.
 function fixture() {
   const dir = join(SCRATCH, `case-${++count}`);
   const repo = join(dir, "repo");
@@ -48,8 +46,9 @@ function fixture() {
   writeFileSync(join(repo, "a.txt"), "one\n");
   git(repo, "add", "a.txt");
   git(repo, "commit", "-qm", "init");
-  // Expose jq without exposing the rest of the caller's PATH, which may hold a real opencode.
   symlinkSync(JQ, join(bin, "jq"));
+  symlinkSync(process.execPath, join(bin, "node"));
+  symlinkSync(execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), join(bin, "git"));
   for (const name of ["gh", "origin"]) {
     writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n");
     chmodSync(join(bin, name), 0o755);
@@ -57,7 +56,6 @@ function fixture() {
   return { dir, repo, bin, map: join(dir, "sessions.json"), calls: join(dir, "calls.log") };
 }
 
-// Stub `opencode api session.list`: answer per `directory=` from a JSON map; "fail" exits 1, a string is raw output.
 function stubOpencode(fx, sessionsByDir) {
   writeFileSync(fx.map, JSON.stringify(sessionsByDir));
   const stub = `#!/usr/bin/env node
@@ -90,12 +88,11 @@ function session(id, dir, updated, extra = {}) {
   };
 }
 
-// Run the audit with only the stub bin plus system tools on PATH, so a missing opencode really is missing.
 function audit(fx, ...extra) {
   const res = spawnSync("bash", [SCRIPT, "-b", "main", ...extra, fx.repo], {
     encoding: "utf8",
     env: {
-      PATH: `${fx.bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin`,
+      PATH: `${fx.bin}:/usr/bin:/bin`,
       HOME: fx.dir,
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
@@ -161,6 +158,7 @@ test("a busy session counts as recent even when its last update is old", () => {
 test("untracked files are never safe to drop and survive the audit", () => {
   const fx = fixture();
   stubOpencode(fx, {});
+  git(fx.repo, "config", "status.showUntrackedFiles", "no");
   const wt = join(fx.dir, "receipt-wt");
   git(fx.repo, "worktree", "add", "-q", "--detach", wt, "main");
   writeFileSync(join(wt, "receipt.json"), "{}\n");
@@ -182,7 +180,6 @@ test("a clean merged worktree with no sessions is safe", () => {
   assert.equal(r.BUCKET, "safe");
 });
 
-/** @type {{ name: string, setup: (fx: ReturnType<typeof fixture>, wt: string) => void }[]} */
 const UNKNOWN_CASES = [
   { name: "opencode is missing", setup: () => {} },
   { name: "the session query fails", setup: (fx, wt) => stubOpencode(fx, { [wt]: "fail" }) },
@@ -226,4 +223,5 @@ test("the cleanup playbook protects untracked output and unknown session evidenc
   assert.match(text, /untracked:N/);
   assert.match(text, /verify-unknown-chat/);
   assert.match(text, /OpenCode session/);
+  assert.doesNotMatch(text, /worktree remove --force|rm -rf/);
 });
