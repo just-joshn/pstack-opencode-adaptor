@@ -33,6 +33,14 @@ const optionsSchema = Schema.Struct({
   readonlyAgents: Schema.optional(agents),
 })
 
+function expanded(data) {
+  return JSON.parse(JSON.stringify(data), (_, value) =>
+    typeof value === "string"
+      ? value.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
+      : value,
+  )
+}
+
 function config(text) {
   const errors = []
   const tree = parseTree(text, errors, { allowTrailingComma: true })
@@ -48,7 +56,7 @@ function config(text) {
   }
   checkKeys(tree)
   const data = getNodeValue(tree)
-  if (!Schema.is(Schema.toEncoded(Config.Info))(data))
+  if (!Schema.is(Schema.toEncoded(Config.Info))(expanded(data)))
     throw new Error("Invalid OpenCode configuration")
   return data
 }
@@ -95,14 +103,17 @@ function setup() {
   const matches = plugins.flatMap((p, i) =>
     (typeof p === "string" ? p : p.package) === target ? [i] : [],
   )
-  if (matches.length !== 1 || plugins.includes("-pstack")) {
+  const index = matches[0]
+  const control = expanded(plugins.slice(index + 1))
+    .map((p) => (typeof p === "string" ? p : p.package))
+    .findLast((name) => /^-?(?:pstack|\*)$/.test(name))
+  if (matches.length !== 1 || control?.startsWith("-")) {
     throw new Error("Expected one enabled pstack package matching the supplied target.")
   }
-  const index = matches[0]
   const entry = plugins[index]
   const options = typeof entry === "string" ? {} : (entry.options ?? {})
-  const existing = Schema.decodeUnknownSync(optionsSchema)(options)
-  const registered = new Set(existing.roleSeats)
+  if (!Schema.is(optionsSchema)(expanded(options))) throw new Error("Invalid pstack options")
+  const registered = new Set(options.roleSeats)
   const reviewers = { ...options.readonlyAgents }
   const native = current.agents ?? {}
   let text = before
@@ -163,7 +174,8 @@ function setup() {
     if (!current.instructions?.includes(rule)) set(["instructions", -1], rule)
   }
   const updated = { ...options, roleSeats: [...registered], readonlyAgents: reviewers }
-  Schema.decodeUnknownSync(agents, strict)(reviewers)
+  if (Schema.decodeUnknownExit(agents, strict)(expanded(reviewers))._tag === "Failure")
+    throw new Error("Invalid reviewer settings")
   set(["plugins", index], { package: target, options: updated })
   config(text)
   if (action === "--preview") {
