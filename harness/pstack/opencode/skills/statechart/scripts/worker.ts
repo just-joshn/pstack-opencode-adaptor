@@ -12,6 +12,12 @@ import { check, messageOf } from "./run.ts";
 
 const [mode, stage, ...rest] = process.argv.slice(2);
 
+async function importView(file: string) {
+  const url = pathToFileURL(path.resolve(file)).href;
+  await import(`data:text/javascript,${encodeURIComponent(`await 0;\nimport ${JSON.stringify(url)};\n`)}`);
+  return import(url);
+}
+
 try {
   const draft = path.join(stage, "draft");
   let exit: number;
@@ -19,7 +25,7 @@ try {
   if (mode === "lean") {
     const [leanFile, theorem, tacticsFlag, viewFile] = rest;
     const view = checkLeanView(
-      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
+      viewFile ? await importView(viewFile) : {},
       inspect,
     );
     const facts = await extractFacts({ file: leanFile, theorem });
@@ -38,7 +44,7 @@ try {
   } else {
     const [specFile, configFile, viewFile] = rest;
     const view = checkView(
-      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
+      viewFile ? await importView(viewFile) : {},
       inspect,
     );
     const compiled = compile(await check(specFile, configFile), view);

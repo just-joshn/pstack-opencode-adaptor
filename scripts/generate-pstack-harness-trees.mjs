@@ -124,6 +124,34 @@ const INSTALL_REPLACEMENTS = [
   },
 ];
 
+// Node 26 prints a source frame to stderr when a synchronously evaluated ES module throws, even if the import is caught.
+// Load statechart views through a module with top-level await so evaluation is asynchronous and the CLI prints only the error.
+// Each find must appear exactly `count` times upstream or generation fails.
+const STATECHART_WORKER = "skills/statechart/scripts/worker.ts";
+const SOURCE_REPLACEMENTS = [
+  {
+    path: STATECHART_WORKER,
+    count: 1,
+    find: "const [mode, stage, ...rest] = process.argv.slice(2);\n",
+    replace: [
+      "const [mode, stage, ...rest] = process.argv.slice(2);",
+      "",
+      "async function importView(file: string) {",
+      "  const url = pathToFileURL(path.resolve(file)).href;",
+      "  await import(`data:text/javascript,${encodeURIComponent(`await 0;\\nimport ${JSON.stringify(url)};\\n`)}`);",
+      "  return import(url);",
+      "}",
+      "",
+    ].join("\n"),
+  },
+  {
+    path: STATECHART_WORKER,
+    count: 2,
+    find: "await import(pathToFileURL(path.resolve(viewFile)).href)",
+    replace: "await importView(viewFile)",
+  },
+];
+
 const TERMS = [
   { key: "`Task`", re: /`Task`|\bTask (tool|subagent|call)/ },
   { key: "`AskQuestion`", re: /AskQuestion/ },
@@ -332,6 +360,15 @@ try {
         process.exit(1);
       }
       entry.bytes = Buffer.from(text.replace(find, replace));
+    }
+    for (const { path, count, find, replace } of SOURCE_REPLACEMENTS) {
+      const entry = files.get(path);
+      const text = entry?.bytes.toString("utf8") ?? "";
+      if (text.split(find).length - 1 !== count) {
+        console.log(`FAIL expected ${count} upstream source passage(s) in ${path}: ${JSON.stringify(find)}`);
+        process.exit(1);
+      }
+      entry.bytes = Buffer.from(text.replaceAll(find, () => replace));
     }
     files.set("LICENSE", file(join(PSTACK, "LICENSE")));
     for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
