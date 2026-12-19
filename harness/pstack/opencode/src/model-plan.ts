@@ -131,6 +131,7 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
   switch (route) {
     case deepseek:
     case "@opencode/ai/providers/alibaba/chat":
+    case "@opencode/ai/providers/amazon-bedrock/mantle/chat":
     case "@opencode/ai/providers/azure/chat":
     case "@opencode/ai/providers/cerebras":
     case "@opencode/ai/providers/cohere/chat":
@@ -180,6 +181,7 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
     case "@opencode/ai/providers/openai/responses":
     case "@opencode/ai/providers/openai-compatible-responses":
     case "@opencode/ai/providers/amazon-bedrock/mantle/responses":
+    case "@opencode/ai/providers/azure":
     case "@opencode/ai/providers/azure/responses":
     case "@opencode/ai/providers/google-vertex/responses":
     case "@opencode/ai/providers/xai":
@@ -187,6 +189,7 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       const native =
         route === "@opencode/ai/providers/openai" ||
         route === "@opencode/ai/providers/openai/responses" ||
+        route === "@opencode/ai/providers/azure" ||
         route === "@opencode/ai/providers/azure/responses"
       const persistent = native && record(settings.experimental)?.persistentReasoning !== undefined
       const generated = persistent ? -1 : rank(settings.reasoningEffort)
@@ -204,7 +207,9 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       }
     }
     case anthropicMessages:
+    case "@opencode/ai/providers/amazon-bedrock/mantle/messages":
     case "@opencode/ai/providers/anthropic-compatible":
+    case "@opencode/ai/providers/azure/messages":
     case "@opencode/ai/providers/google-vertex/messages": {
       const outputConfig = record(settings.output_config ?? settings.outputConfig)
       const gatewayEffort = vercel ? settings.reasoningEffort : undefined
@@ -260,6 +265,7 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
     case "@opencode/ai/providers/amazon-bedrock":
       return bedrockEffort(model.modelID, settings, body)
     case "@opencode/ai/providers/google/interactions":
+    case "@opencode/ai/providers/google-vertex/interactions":
       return nestedEffort(
         rank(settings.thinkingLevel),
         body.generation_config,
@@ -284,7 +290,9 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
           ),
       }
     }
-    case "@opencode/ai/providers/google": {
+    case "@opencode/ai/providers/google":
+    case "@opencode/ai/providers/google-vertex":
+    case "@opencode/ai/providers/google-vertex/gemini": {
       const generation = record(body.generationConfig)
       if (body.generationConfig !== undefined && !generation) return { known: -1, uncertain: true }
       const thinking = record(settings.thinkingConfig)
