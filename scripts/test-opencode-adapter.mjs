@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -660,6 +660,52 @@ test("repair refuses a legacy reviewer whose ID comes from a substitution", asyn
   await writeFile(file, text);
   setup(file, {}, "--repair", { PSTACK_PROBE_ID: "custom" });
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, { "{env:PSTACK_PROBE_ID}": agent });
+});
+
+test("setup drops an unset env placeholder like OpenCode instead of rejecting the config", async () => {
+  const file = join(scratch, "unset-env.json");
+  const text = JSON.stringify({ model: "{env:PSTACK_PROBE_UNSET}", plugins: [target] });
+  for (const [input, action] of [
+    [plan, "--preview"],
+    [{}, "--repair"],
+    [plan, "--apply"],
+  ]) {
+    await writeFile(file, text);
+    setup(file, input, action, { PSTACK_PROBE_UNSET: undefined });
+    assert.equal(JSON.parse(await readFile(file, "utf8")).model, "{env:PSTACK_PROBE_UNSET}");
+  }
+});
+
+test("setup reads a custom agent's mode from its Markdown file", async () => {
+  const dir = join(scratch, "markdown mode");
+  const file = join(dir, "opencode.json");
+  const input = withRoles({ "swarm workers": ["helper", "nested/helper"] });
+  const agents = { helper: { model: "fixture/reader" }, "nested/helper": { model: "fixture/reader" } };
+  const text = JSON.stringify({ plugins: [target], agents });
+  await mkdir(join(dir, ".opencode/agents/nested"), { recursive: true });
+  await writeFile(file, text);
+  assert.throws(() => setup(file, input, "--preview"), /cannot serve/);
+  await writeFile(join(dir, ".opencode/agents/helper.md"), "---\nmode: subagent\n---\nHelp.");
+  await writeFile(join(dir, ".opencode/agents/nested/helper.md"), '---\ndescription: x\nmode: "all"\n---\nHelp.');
+  setup(file, input, "--preview");
+  await writeFile(join(dir, ".opencode/agents/helper.md"), "---\nmode: primary\n---\nmode: subagent");
+  assert.throws(() => setup(file, input, "--preview"), /cannot serve/);
+});
+
+test("setup writes through a symlinked config and keeps the file mode", async () => {
+  const dir = join(scratch, "linked");
+  await mkdir(join(dir, "dotfiles"), { recursive: true });
+  const real = join(dir, "dotfiles/opencode.json");
+  const file = join(dir, "opencode.json");
+  await writeFile(real, JSON.stringify({ plugins: [target] }), { mode: 0o644 });
+  await chmod(real, 0o644);
+  await symlink(real, file);
+  setup(file, plan);
+  assert.ok((await lstat(file)).isSymbolicLink());
+  assert.equal((await stat(real)).mode & 0o777, 0o644);
+  const saved = JSON.parse(await readFile(real, "utf8"));
+  assert.deepEqual(saved.instructions, [join(dir, "rules/pstack-models.md")]);
+  assert.ok(saved.plugins[0].options.roleSeats.includes(runner));
 });
 
 test("setup refuses a non-boolean bareAliases but still repairs legacy reviewers", async () => {
