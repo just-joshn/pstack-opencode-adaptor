@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const RECENT = 5 * 86_400_000;
 const paths = new Map();
@@ -60,6 +61,18 @@ function mentions(text, tree) {
   });
 }
 
+// A file URL spells its path in whatever encoding the caller chose, so search
+// the decoded path. A URL that names no local path stays as written.
+function decodeFileURLs(text) {
+  return text.replace(/file:[^\s"\\]+/gi, (url) => {
+    try {
+      return JSON.stringify(fileURLToPath(url)).slice(1, -1);
+    } catch {
+      return url;
+    }
+  });
+}
+
 function paged(operation, fixed, first, each) {
   const seen = new Set();
   let next;
@@ -83,7 +96,10 @@ const server = process.env.PSTACK_OPENCODE_SERVER;
 const args = [...(server ? ["--server", server] : []), "api"];
 paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEach(record));
 for (const { id, found } of elsewhere) {
-  const scan = (_, text) => trees.forEach((tree) => mentions(text, tree) && note(tree, found));
+  const scan = (_, text) => {
+    const plain = decodeFileURLs(text);
+    trees.forEach((tree) => mentions(plain, tree) && note(tree, found));
+  };
   paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
   paged("session.inbox.list", [`sessionID=${id}`], [], scan);
 }
