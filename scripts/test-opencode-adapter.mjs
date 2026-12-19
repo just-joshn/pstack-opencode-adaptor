@@ -2448,7 +2448,7 @@ test("native role seats inherit templates and keep their configured models", asy
     assert.ok(template, `No template for ${id}`);
     assert.equal(template.mode, "subagent", template.id);
     assert.equal(template.model, undefined, template.id);
-    assert.ok(template.system, `No template prompt for ${id}`);
+    if (template.id !== "pstack/poteto-agent") assert.ok(template.system, `No template prompt for ${id}`);
     assert.equal(agent.mode, "subagent", id);
     assert.equal(agent.system, template.system, id);
     assert.deepEqual(agent.permissions, template.permissions, id);

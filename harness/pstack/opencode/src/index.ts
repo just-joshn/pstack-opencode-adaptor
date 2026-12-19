@@ -15,7 +15,8 @@ const readonlyActions = ["read", "glob", "grep", "external_directory"]
 
 type AgentProfile = {
   description: string
-  system: string
+  system?: string
+  instructions?: string
   permissions?: Agent.Info["permissions"]
 }
 
@@ -95,7 +96,7 @@ export default Plugin.define({
         "pstack/poteto-agent",
         {
           description: poteto.description,
-          system: `Read ${worker} before anything else.\nRead ${adapter} before applying pstack instructions.\n\n${poteto.content}`,
+          instructions: `Read ${worker} before anything else.\nRead ${adapter} before applying pstack instructions.\n\n${poteto.content}`,
         },
       ],
       ["pstack/comment-sicko", { description: reviewer.description, system: reviewer.content }],
@@ -167,7 +168,8 @@ export default Plugin.define({
         editor.update(id, (agent) => {
           agent.mode = settings?.mode === "all" ? "all" : "subagent"
           agent.description = settings?.description ?? profile.description
-          agent.system = settings?.system ?? profile.system
+          const system = settings?.system ?? profile.system
+          if (system !== undefined) agent.system = system
           if (profile.permissions) agent.permissions.push(...profile.permissions)
           if (!settings) return
           if (settings.model) {
@@ -187,6 +189,8 @@ export default Plugin.define({
       for (const tool of Object.keys(event.tools)) {
         if (unregistered || !permits(event.agent, tool, skillIDs)) delete event.tools[tool]
       }
+      const instructions = profiles.get(event.agent)?.instructions
+      if (instructions) event.system.push({ type: "text", text: instructions })
       if (isReadOnly(event.agent)) {
         event.messages.unshift({ role: "system", content: [{ type: "text", text: readonlyRules }] })
       }
