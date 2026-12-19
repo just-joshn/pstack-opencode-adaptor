@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { homedir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 import { Config } from "@opencode/schema/config"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { ConfigModel } from "@opencode/schema/config/model"
@@ -33,15 +34,28 @@ const optionsSchema = Schema.Struct({
   readonlyAgents: Schema.optional(agents),
 })
 
-function expanded(data) {
+function contents(path, base) {
+  try {
+    return readFileSync(
+      path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(base, path),
+      "utf8",
+    ).trim()
+  } catch {
+    return ""
+  }
+}
+
+function expanded(data, base) {
   return JSON.parse(JSON.stringify(data), (_, value) =>
     typeof value === "string"
-      ? value.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
+      ? value
+          .replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
+          .replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
       : value,
   )
 }
 
-function config(text) {
+function config(text, base) {
   const errors = []
   const tree = parseTree(text, errors, { allowTrailingComma: true })
   if (errors.length || tree?.type !== "object")
@@ -56,7 +70,7 @@ function config(text) {
   }
   checkKeys(tree)
   const raw = getNodeValue(tree)
-  const effective = expanded(raw)
+  const effective = expanded(raw, base)
   if (!Schema.is(Schema.toEncoded(Config.Info))(effective))
     throw new Error("Invalid OpenCode configuration")
   return { raw, effective }
@@ -126,9 +140,10 @@ function setup() {
   if (!file || !target || !["--repair", "--preview", "--apply"].includes(action)) {
     throw new Error("Usage: node setup.mjs <opencode.json(c)> <package> --preview|--apply|--repair")
   }
+  const base = dirname(file)
   const before = read(file)
   if (!before) throw new Error("Install pstack before configuring seats.")
-  const { raw: current, effective } = config(before)
+  const { raw: current, effective } = config(before, base)
   const plugins = current.plugins ?? []
   Schema.decodeUnknownSync(ConfigPlugin.Plugins, strict)(plugins)
   const matches = plugins.flatMap((p, i) =>
@@ -207,10 +222,10 @@ function setup() {
     if (!current.instructions?.includes(rule)) set(["instructions", -1], rule)
   }
   const updated = { ...options, roleSeats: [...registered], readonlyAgents: reviewers }
-  if (Schema.decodeUnknownExit(agents, strict)(expanded(reviewers))._tag === "Failure")
+  if (Schema.decodeUnknownExit(agents, strict)(expanded(reviewers, base))._tag === "Failure")
     throw new Error("Invalid reviewer settings")
   set(["plugins", index], { package: target, options: updated })
-  config(text)
+  config(text, base)
   if (action === "--preview") {
     console.log(mapping)
     return
