@@ -117,7 +117,7 @@ function* agentFiles(root) {
         const path = join(dir, name);
         const stat = statSync(path, { throwIfNoEntry: false });
         if (deep && stat?.isDirectory()) yield* walk(path, true, [...ancestors, real]);
-        else if (stat?.isFile() && name.endsWith(".md")) yield path;
+        else if (stat?.isFile() && /\.md$/i.test(name)) yield path;
       }
     } catch (error) {
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return;
@@ -130,16 +130,25 @@ function* agentFiles(root) {
 
 async function markdownID(root, file) {
   try {
-    const header = readFileSync(file, "utf8").match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-    if (header) {
-      const yaml = await import("yaml");
-      const name = yaml.parse(header[1])?.name;
-      if (typeof name === "string") return name;
-    }
+    const name = (await frontmatter(readFileSync(file, "utf8")))?.name;
+    if (typeof name === "string") return name;
   } catch (error) {
     fail(1, `could not verify native reviewers in ${file}: ${error.code ?? "invalid frontmatter"}`);
   }
-  return relative(root, file).replaceAll("\\", "/").split("/").slice(1).join("/").slice(0, -3);
+  return relative(root, file).replaceAll("\\", "/").split("/").slice(1).join("/").replace(/\.md$/, "");
+}
+
+// OpenCode reads agent files with gray-matter: an optional language after the opening ---,
+// and a block that ends at the next line starting with --- or at the end of the file.
+async function frontmatter(text) {
+  const content = text.replace(/^\uFEFF/, "");
+  if (!content.startsWith("---") || content[3] === "-") return;
+  const rest = content.slice(3);
+  const line = rest.search(/\r?\n|$/);
+  if (!["", "yaml", "yml", "json"].includes(rest.slice(0, line).trim().toLowerCase())) throw new Error();
+  const end = rest.indexOf("\n---");
+  const yaml = await import("yaml");
+  return yaml.parse(rest.slice(line, end === -1 ? undefined : end));
 }
 
 function source(p) {
