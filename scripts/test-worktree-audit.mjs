@@ -351,7 +351,7 @@ const encoders = {
 };
 const attached = (uri) => ({ mime: "text/plain", name: "a.txt", source: { type: "uri", uri } });
 const transcript = {
-  messages: (uri) => ({ text: "Review", files: [attached(uri)] }),
+  messages: (uri) => ({ type: "user", text: "Review", files: [attached(uri)] }),
   inbox: (uri) => ({ type: "user", payload: { text: "Review", files: [attached(uri)] }, delivery: "steer" }),
 };
 
@@ -374,9 +374,26 @@ test("a file URL that reaches the worktree through a symlink alias marks it rece
       const fx = fixture();
       const alias = join(fx.dir, "alias");
       symlinkSync(fx.wt, alias);
+      symlinkSync(fx.wt, `${alias}.`);
       const uri = pathToFileURL(mention(alias)).href;
       stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [entry(uri)] } });
       assert.equal(audit(fx).BUCKET, "verify-recent-chat", `${key} ${uri}`);
+    }
+  }
+});
+
+test("an exact directory attachment ending in punctuation marks only its own worktree", () => {
+  for (const [key, entry] of Object.entries(transcript)) {
+    for (const suffix of ["-", "."]) {
+      const fx = fixture("alpha");
+      const named = `${fx.wt}${suffix}`;
+      git(fx.repo, "worktree", "add", "-q", "--detach", named, "main");
+      const uri = pathToFileURL(named).href;
+      stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [entry(uri)] } });
+      assert.deepEqual(Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE, r.BUCKET])), {
+        [fx.wt]: "safe",
+        [named]: "verify-recent-chat",
+      });
     }
   }
 });
