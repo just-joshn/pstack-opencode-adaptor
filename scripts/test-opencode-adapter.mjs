@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { json } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -741,6 +741,146 @@ test("setup reads a custom agent's mode from its Markdown file", async () => {
   setup(file, input, "--preview");
   await writeFile(join(dir, ".opencode/agents/helper.md"), "---\nmode: primary\n---\nmode: subagent");
   assert.throws(() => setup(file, input, "--preview"), /cannot serve/);
+});
+
+test("setup merges Markdown agents the way OpenCode discovers them", async () => {
+  const input = withRoles({ "interrogate reviewers": ["helper"] });
+  const json = (agents) => ({ plugins: [target], agents });
+  const model = json({ helper: { model: "fixture/reader" } });
+  const config = join(scratch, "xdg");
+  const wrong = [];
+  const deny = 'mode: subagent\npermissions:\n  - action: edit\n    resource: "*"\n    effect: deny';
+  for (const [label, files, expected, env = {}] of [
+    ["other name", { "opencode.json": model, ".opencode/agents/helper.md": "name: different\nmode: subagent" }, false],
+    ["explicit name", { "opencode.json": model, ".opencode/agents/review.md": "name: helper\nmode: subagent" }, true],
+    ["comment", { "opencode.json": model, ".opencode/agents/helper.md": "mode: subagent # handles research" }, true],
+    ["markdown only", { "opencode.json": json(), ".opencode/agents/helper.md": "mode: primary" }, false],
+    ["markdown deny", { "opencode.json": json(), ".opencode/agents/helper.md": deny }, false],
+    [
+      "legacy tools",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ntools:\n  edit: false" },
+      false,
+    ],
+    [
+      "mixed fields",
+      {
+        "opencode.json": json(),
+        ".opencode/agents/helper.md": "mode: subagent\npermissions: []\ntools:\n  edit: false",
+      },
+      true,
+    ],
+    ["unrelated agent", { "opencode.json": json(), ".opencode/agents/other.md": "mode: invalid" }, true],
+    [
+      "markdown over json",
+      { "opencode.json": json({ helper: { mode: "subagent" } }), ".opencode/agents/helper.md": "mode: primary" },
+      false,
+    ],
+    ["markdown steps", { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\nsteps: 1" }, false],
+    [
+      "markdown disabled",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ndisabled: true" },
+      false,
+    ],
+    [
+      "json frontmatter",
+      { "opencode.json": model, ".opencode/agents/helper.md": '---json\n{"mode":"subagent"}\n---\nHelp.' },
+      true,
+    ],
+    [
+      "agents after agent",
+      {
+        "opencode.json": model,
+        ".opencode/agent/helper.md": "mode: primary",
+        ".opencode/agents/helper.md": "mode: subagent",
+      },
+      true,
+    ],
+    [
+      "agent before agents",
+      {
+        "opencode.json": model,
+        ".opencode/agents/helper.md": "mode: primary",
+        ".opencode/agent/helper.md": "mode: subagent",
+      },
+      false,
+    ],
+    [
+      "named file after path file",
+      {
+        "opencode.json": model,
+        ".opencode/agents/helper.md": "mode: primary",
+        ".opencode/agents/zzz.md": "name: helper\nmode: subagent",
+      },
+      true,
+    ],
+    ["mode folder", { "opencode.json": model, ".opencode/mode/helper.md": "mode: subagent" }, false],
+    ["config folder", { ".opencode/opencode.json": model, ".opencode/agents/helper.md": "mode: subagent" }, true],
+    [
+      "global config",
+      { "opencode.json": json({ helper: { mode: "subagent" } }), "agents/helper.md": "mode: primary" },
+      false,
+      { XDG_CONFIG_HOME: config },
+    ],
+    ["undiscovered root folder", { "opencode.json": model, "agents/helper.md": "mode: subagent" }, false],
+    ["undiscovered case", { "opencode.json": model, ".opencode/agents/helper.MD": "mode: subagent" }, false],
+    [
+      "undiscovered dependency",
+      { "opencode.json": model, ".opencode/agents/node_modules/helper.md": "mode: subagent" },
+      false,
+    ],
+    ["undiscovered nested mode", { "opencode.json": model, ".opencode/mode/x/helper.md": "mode: subagent" }, false],
+  ]) {
+    const dir = env.XDG_CONFIG_HOME ? join(config, "opencode") : join(scratch, "markdown agents", label);
+    let file;
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      if (typeof content === "object") file = join(dir, path);
+      const text =
+        typeof content === "object"
+          ? JSON.stringify(content)
+          : content.startsWith("---")
+            ? content
+            : `---\n${content}\n---\nHelp.`;
+      await writeFile(join(dir, path), text);
+    }
+    let accepted = true;
+    try {
+      setup(file, input, "--preview", env);
+    } catch ({ stderr }) {
+      assert.match(stderr, /cannot serve/, label);
+      accepted = false;
+    }
+    if (accepted !== expected) wrong.push(label);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test("setup refuses a local Markdown reviewer that would survive plugin disablement", async () => {
+  const dir = join(scratch, "native reviewer");
+  const file = join(dir, "opencode.json");
+  const text = JSON.stringify({ plugins: [target] });
+  await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+  await writeFile(file, text);
+  await writeFile(join(dir, ".opencode/agents/local.md"), `---\nname: ${reader}\nmode: subagent\n---\nReview.`);
+  for (const action of ["--preview", "--apply", "--repair"]) {
+    assert.throws(() => setup(file, plan, action), /local\.md/);
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+});
+
+test("setup refuses Markdown agent frontmatter it cannot read without running code", async () => {
+  const dir = join(scratch, "markdown code");
+  const file = join(dir, "opencode.json");
+  await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+  await writeFile(file, JSON.stringify({ plugins: [target], agents: { helper: { model: "fixture/reader" } } }));
+  const input = withRoles({ "interrogate reviewers": ["helper"] });
+  for (const text of ['---js\n({ name: "helper", mode: "subagent" })\n---\n', "---\nmode: [unclosed\n---\n"]) {
+    await writeFile(join(dir, ".opencode/agents/helper.md"), text);
+    assert.throws(
+      () => setup(file, input, "--preview"),
+      ({ stderr }) => stderr.includes(join(dir, ".opencode/agents/helper.md")),
+    );
+  }
 });
 
 test("setup writes through a symlinked config and keeps the file mode", async () => {
