@@ -46,6 +46,12 @@ const seats = [
   { model: "fixture/unknown-body", target: "low", efforts: { light: "low" } },
   { model: "fixture/vendor/reasoner-fast#default" },
   { model: "fixture/vendor/reasoner-fast#default", target: "low" },
+  { model: "fixture/ceiling#maximum", efforts: { maximum: "low" } },
+  { model: "fixture/ceiling#max" },
+  { model: "fixture/ceiling#maximum", target: "xhigh" },
+  { model: "fixture/ceiling" },
+  { model: "fixture/ceiling#default" },
+  { model: "fixture/ceiling", target: "xhigh" },
 ];
 let scratch;
 let server;
@@ -218,6 +224,13 @@ async function fixture(name, plugin, agents = {}) {
               "unknown-body": {
                 body: { thinking: { budget: 32000 } },
                 variants: [{ id: "light", settings: { reasoningEffort: "low" } }],
+              },
+              ceiling: {
+                settings: { reasoningEffort: "max" },
+                variants: [
+                  { id: "maximum", settings: { reasoningEffort: "max" } },
+                  { id: "max", settings: { reasoningEffort: "xhigh" } },
+                ],
               },
               disabled: { disabled: true },
             },
@@ -2513,6 +2526,12 @@ test("model planning keeps exact IDs and respects verified variant effort", asyn
     { model: "fixture/unknown-body", issue: "Choose a variant with a verified effort at or below the target." },
     { model: "fixture/vendor/reasoner-fast#default" },
     { model: "fixture/vendor/reasoner-fast#light" },
+    { model: "fixture/ceiling#maximum", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/ceiling#max" },
+    { model: "fixture/ceiling#max" },
+    { model: "fixture/ceiling", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/ceiling#default", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/ceiling#max" },
   ]);
 });
 
