@@ -267,6 +267,7 @@ function localAgents(base, config, checks) {
     found.set(id, {
       ...previous,
       ...data,
+      ...(data.model && { modelFile: path }),
       mode: kind.startsWith("mode") ? "primary" : (data.mode ?? previous?.mode),
       permissions: [...(previous?.permissions ?? []), ...(data.permissions ?? [])],
     })
@@ -495,6 +496,13 @@ function setup() {
   else merge(["plugins", index, "options"], entry.options, updated)
   const { effective: planned } = config(text, base)
   const local = localAgents(base, planned, checks)
+  for (const [id, model] of Object.entries(models)) {
+    const agent = local.get(id)
+    if (!isReviewer(id) && agent.model !== model)
+      throw new Error(
+        `${id} would run ${agent.model} from ${agent.modelFile}, not ${model}. Remove the model from that file or choose ${agent.model}.`,
+      )
+  }
   for (const [role, id] of checks) {
     const agent = isReviewer(id) ? applied[id] : local.get(id)
     checkRole(role, id, aliases.includes(id) ? undefined : agent, planned)
