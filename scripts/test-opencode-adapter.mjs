@@ -358,6 +358,29 @@ test("setup validates the whole change before publishing JSONC and keeps reruns 
   assert.equal(await readFile(file, "utf8"), saved);
 });
 
+test("setup keeps a seat's mode all, which also lets it run as a primary agent", async () => {
+  const dir = join(scratch, "mode all");
+  await mkdir(dir);
+  const file = join(dir, "opencode.json");
+  const settings = { mode: "all", model: "fixture/reader" };
+  const text = `${JSON.stringify(
+    {
+      plugins: [{ package: target, options: { roleSeats: [runner, reader], readonlyAgents: { [reader]: settings } } }],
+      agents: { [runner]: settings },
+      instructions: [join(dir, "rules/pstack-models.md")],
+    },
+    null,
+    2,
+  )}\n`;
+  await writeFile(file, text);
+  setup(file, plan);
+  assert.equal(await readFile(file, "utf8"), text);
+  setup(file, { ...plan, models: { [runner]: "fixture/old", [reader]: "fixture/old" } });
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(saved.agents[runner], { mode: "all", model: "fixture/old" });
+  assert.deepEqual(saved.plugins[0].options.readonlyAgents[reader], { mode: "all", model: "fixture/old" });
+});
+
 test("repair removes legacy native reviewers without replacing choices or touching unrelated agents", async () => {
   const file = join(scratch, "repair.json");
   const other = { model: "fixture/reader", mode: "subagent" };
