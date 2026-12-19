@@ -151,12 +151,30 @@ const needs = {
   hillclimb: ["edit"],
   "judgment and prose": ["read"],
   "arena runners": ["edit"],
-  "arena cross-judge pool": ["read", "external_directory"],
+  "arena cross-judge pool": ["read", "outside"],
   "swarm workers": ["read", "edit", "shell"],
   "interrogate reviewers": ["edit", "shell"],
 }
 const roles = Object.keys(needs)
-const abilities = { external_directory: "reach directories outside the project" }
+// OpenCode checks a path outside the project as a canonical absolute path.
+const absolute = {
+  rules: [
+    { resource: "*", effect: "deny" },
+    ...(process.platform === "win32" ? ["?:/*", "//*"] : ["/*"]).map((resource) => ({
+      resource,
+      effect: "allow",
+    })),
+  ],
+}
+const abilities = {
+  outside: {
+    text: "reach directories outside the project",
+    checks: [
+      ["external_directory", absolute],
+      ["read", absolute],
+    ],
+  },
+}
 const reviewerActions = ["read", "external_directory"]
 
 const configFolders = [
@@ -329,7 +347,7 @@ function checkRole(role, id, agent, effective) {
   const layers = isReviewer(id)
     ? [[...local, ...permissions], local]
     : [[...defaults, ...permissions, ...local]]
-  const denied = (action) =>
+  const denied = ([action, only]) =>
     (isReviewer(id) && !reviewerActions.includes(action)) ||
     !allowsNonemptyResource(
       [
@@ -337,12 +355,13 @@ function checkRole(role, id, agent, effective) {
           rules: rules.filter((rule) => wildcard(rule.action, action)),
         })),
         { rules: statements(effective, "tool.use"), prefix: `${action}:` },
+        ...(only ? [only] : []),
       ],
       action,
     )
-  if (needs[role].some(denied))
+  if (needs[role].some((need) => (abilities[need]?.checks ?? [[need]]).some(denied)))
     fail(
-      `Choose an agent allowed to ${needs[role].map((need) => abilities[need] ?? need).join(" and ")}.`,
+      `Choose an agent allowed to ${needs[role].map((need) => abilities[need]?.text ?? need).join(" and ")}.`,
     )
 }
 
