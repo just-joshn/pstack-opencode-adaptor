@@ -727,6 +727,35 @@ test("setup refuses cross-judges that OpenCode keeps out of every directory outs
   });
 });
 
+test("setup refuses outside-directory rules that only a non-canonical directory matches", async () => {
+  const only = (resource) => [
+    { action: "external_directory", resource: "*", effect: "deny" },
+    { action: "external_directory", resource, effect: "allow" },
+  ];
+  const judge = (permissions) => ({ plugins: [target], agents: { [reader]: { permissions } } });
+  const writersOnly = withRoles({ "swarm workers": ["auto"], "judgment and prose": ["auto"] });
+  await assertRoleSetup("outside-canonical", [
+    ...["//*", "/??", "/a//*", "/./*", "/a/../*"].flatMap((resource) => [
+      [judge(only(resource)), plan, false],
+      [seat({ permissions: only(resource) }), writersOnly, false],
+    ]),
+    [judge(only("/*")), plan, true],
+    [seat({ permissions: only("/*") }), writersOnly, true],
+    [
+      seat({
+        permissions: [
+          ...only("/a/*"),
+          { action: "read", resource: "*", effect: "deny" },
+          { action: "read", resource: "/a/.", effect: "allow" },
+          { action: "read", resource: "/a/..", effect: "allow" },
+        ],
+      }),
+      writersOnly,
+      false,
+    ],
+  ]);
+});
+
 test("setup refuses workers that cannot edit for roles that write code", async () => {
   const writer = {
     plugins: [target],
