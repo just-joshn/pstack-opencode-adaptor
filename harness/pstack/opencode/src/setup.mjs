@@ -325,14 +325,19 @@ function checkRole(role, id, agent, effective) {
   const defaults = Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
   const local = (agent?.permissions ?? []).map(expandHome)
   // OpenCode applies global rules after plugin transforms and before native agent settings.
-  const rules = isReviewer(id)
-    ? [...local, ...permissions]
-    : [...defaults, ...permissions, ...local]
+  // pstack's hook then gives a reviewer's own rules the last word, except over a configured deny.
+  const layers = isReviewer(id)
+    ? [[...local, ...permissions], local]
+    : [[...defaults, ...permissions, ...local]]
   const denied = (action) =>
     (isReviewer(id) && !reviewerActions.includes(action)) ||
     !allowsNonemptyResource(
-      rules.filter((rule) => wildcard(rule.action, action)),
-      statements(effective, "tool.use"),
+      [
+        ...layers.map((rules) => ({
+          rules: rules.filter((rule) => wildcard(rule.action, action)),
+        })),
+        { rules: statements(effective, "tool.use"), prefix: `${action}:` },
+      ],
       action,
     )
   if (needs[role].some(denied))

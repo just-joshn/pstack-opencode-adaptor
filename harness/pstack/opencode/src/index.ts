@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { type Agent, Model, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
+import { wildcard } from "./permissions.mjs"
 import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const root = new URL("../", import.meta.url)
@@ -154,6 +155,11 @@ export default Plugin.define({
       )
     }
     const reviewers = decodeReviewers(ctx.options.readonlyAgents ?? {})
+    const ownRules = new Map<string, Agent.Info["permissions"]>(
+      Object.entries(reviewers).flatMap(([id, settings]) =>
+        isReadOnly(id) && settings.permissions ? [[id, settings.permissions.map(expandHome)]] : [],
+      ),
+    )
     await ctx.agent.transform((editor) => {
       for (const [id, profile] of profiles) {
         const settings = isReadOnly(id) ? reviewers[id] : undefined
@@ -172,7 +178,7 @@ export default Plugin.define({
           if (settings.steps) agent.steps = settings.steps
           if (settings.color) agent.color = settings.color
           if (settings.request) Object.assign(agent.request, settings.request)
-          if (settings.permissions) agent.permissions.push(...settings.permissions.map(expandHome))
+          agent.permissions.push(...(ownRules.get(id) ?? []))
         })
       }
     })
@@ -193,6 +199,19 @@ export default Plugin.define({
         event.effect = "deny"
         event.message = `Add ${unregistered} to options.roleSeats on the effective pstack plugin entry.`
         return
+      }
+      // OpenCode appends global rules after this plugin's agent rules, and session rules after both.
+      // Restore a native agent's order so a reviewer's own rules come after the global ones.
+      const own = agent ? ownRules.get(agent) : undefined
+      if (own && event.effect !== "deny" && event.resources.length) {
+        const { permissions = [] } = await ctx.session.get({ sessionID: event.sessionID })
+        const rules = [...own, ...permissions].filter((rule) => wildcard(rule.action, event.action))
+        const effects = event.resources.map(
+          (resource) =>
+            rules.filter((rule) => wildcard(rule.resource, resource)).at(-1)?.effect ??
+            event.effect,
+        )
+        event.effect = effects.includes("deny") ? "deny" : effects.includes("ask") ? "ask" : "allow"
       }
       if (!permits(agent, event.action, event.resources)) event.effect = "deny"
     })

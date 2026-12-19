@@ -34,11 +34,12 @@ export function wildcard(pattern, value) {
 const otherCharacter = null
 const maxStates = 20_000
 
-// Only tool.use policies see the action prefix. Each layer's last match wins.
-export function allowsNonemptyResource(rules, policies, action) {
-  const all = [...rules, ...policies]
+// A resource passes when no layer's last matching rule denies it. A layer's prefix is
+// matched before the resource, as tool.use policies see `action:resource`.
+export function allowsNonemptyResource(layers, action) {
+  const all = layers.flatMap(({ rules }, layer) => rules.map((rule) => ({ ...rule, layer })))
   const patterns = all.map(({ resource }) => resource.replaceAll("\\", "/"))
-  const start = patterns.map((p, i) => consume(p, i < rules.length ? "" : `${action}:`))
+  const start = patterns.map((p, i) => consume(p, layers[all[i].layer].prefix ?? ""))
   const seen = new Set()
   const queue = [start]
   for (const state of queue) {
@@ -56,14 +57,10 @@ export function allowsNonemptyResource(rules, policies, action) {
       if (seen.size >= maxStates)
         throw new Error(`The ${action} rules are too complex to check. Simplify them.`)
       seen.add(key)
-      let permission = "ask"
-      let policy = "allow"
-      for (const [i, pattern] of patterns.entries()) {
-        if (!accepts(pattern, next[i])) continue
-        if (i < rules.length) permission = all[i].effect
-        else policy = all[i].effect
-      }
-      if (permission !== "deny" && policy !== "deny") return true
+      const effects = layers.map(() => "allow")
+      for (const [i, pattern] of patterns.entries())
+        if (accepts(pattern, next[i])) effects[all[i].layer] = all[i].effect
+      if (!effects.includes("deny")) return true
       queue.push(next)
     }
   }
