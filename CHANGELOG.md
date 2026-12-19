@@ -10,13 +10,16 @@
 ### Changed
 
 - Setup checks the supplied config for primary-only agents, one-step limits and blanket permission denials. Arena runners need edit access, and Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` for Arena cross-judges.
-- `/pstack:sharpen` checks project context before rewriting a request and leaves unconfirmed requirements open.
+- `/pstack:sharpen` keeps the upstream four steps, checks project context before rewriting a request and leaves unconfirmed requirements open.
+- The cleanup playbook removes a `wip:N` or `untracked:N` worktree with `--force` only after you approve it and the reviewed file list is unchanged.
 
 ### Fixed
 
 - Read-only workers receive their instructions before the task on first and resumed requests, including when they have a custom prompt.
 - Setup preserves `{env:...}` and `{file:...}` references, respects plugin enablement order, and catches blanket permission denials such as `?*` and `*?`. Invalid `bareAliases` values leave bare commands off and produce a warning.
 - The worktree audit checks paginated session results, prioritizes running turns, and follows symlink paths after a subdirectory rename. Missing evidence prompts verification before cleanup.
+- Setup follows last-match order for permission rules, refuses `tool.use` policies that block a role's tools and `plugin.use` policies that keep pstack from loading, and refuses a reviewer ID written as a substitution. It accepts an unset `{env:...}` value, reads a custom agent's `mode` from its Markdown file, writes through a symlinked config and keeps the file mode.
+- The worktree audit also matches busy and recent sessions that run elsewhere and name a path inside a worktree, such as a session that moved out of it.
 - Statechart reports errors thrown by custom views on Node 26.
 
 ## [4.1.0] - 2026-12-17
