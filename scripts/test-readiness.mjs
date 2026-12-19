@@ -118,6 +118,36 @@ for (const { label, files, id } of [
     id: "pstack/readonly/deep/er",
   },
   { label: "mode file", files: { "mode/local.md": agentFile("name: pstack/readonly/m\n") }, id: "pstack/readonly/m" },
+  {
+    label: "delimiter with trailing blanks",
+    files: { "agents/local.md": "---  \nname: pstack/readonly/old\n---\t\nReview only.\n" },
+    id: "pstack/readonly/old",
+  },
+  {
+    label: "file with an uppercase extension",
+    files: { "agents/local.MD": agentFile("name: pstack/readonly/old\n") },
+    id: "pstack/readonly/old",
+  },
+  {
+    label: "path with an uppercase extension",
+    files: { "agents/pstack/readonly/old.MD": "Plain\n" },
+    id: "pstack/readonly/old.MD",
+  },
+  {
+    label: "frontmatter without a closing line",
+    files: { "agents/local.md": "---\nname: pstack/readonly/old\n" },
+    id: "pstack/readonly/old",
+  },
+  {
+    label: "closing line that only starts with ---",
+    files: { "agents/local.md": "---\nname: pstack/readonly/old\n----\nReview only.\n" },
+    id: "pstack/readonly/old",
+  },
+  {
+    label: "language after the opening delimiter",
+    files: { "agents/local.md": '--- json\n{ "name": "pstack/readonly/old" }\n---\nReview only.\n' },
+    id: "pstack/readonly/old",
+  },
 ]) {
   test(`a native Markdown reviewer from a ${label} blocks readiness`, async () => {
     const { dir, entry } = discovered(files);
@@ -139,6 +169,9 @@ test("unrelated Markdown agents and other files in discovery directories do not 
     "agents/node_modules/pstack/readonly/x.md": agentFile(),
     "commands/pstack/readonly/old.md": agentFile(),
     "modes/pstack/readonly.md": agentFile(),
+    "agents/late.md": "\n---\nname: pstack/readonly/old\n---\n",
+    "agents/dashes.md": "----\nname: pstack/readonly/old\n----\n",
+    "agents/long.markdown": agentFile("name: pstack/readonly/old\n"),
   });
   const f = fake(
     [[builtin, pstack({ status: "active" })]],
@@ -148,14 +181,19 @@ test("unrelated Markdown agents and other files in discovery directories do not 
   assert.equal(r.code, 0, r.stderr);
 });
 
-test("agent frontmatter that cannot be verified blocks readiness", async () => {
-  const { dir, entry } = discovered({ "agents/local.md": "---\nname: [unclosed\n---\nbody\n" });
-  const f = fake([[builtin, pstack({ status: "active" })]], [entry]);
-  const r = await run(f.bin);
-  assert.equal(r.code, 1, r.stdout);
-  assert.ok(r.stderr.includes(join(dir, "agents/local.md")), r.stderr);
-  assert.match(r.stderr, /could not verify/);
-});
+for (const [label, contents] of [
+  ["invalid YAML", "---\nname: [unclosed\n---\nbody\n"],
+  ["code", '--- js\n({ name: "pstack/readonly/" + "old" })\n---\nbody\n'],
+]) {
+  test(`agent frontmatter written as ${label} blocks readiness because it cannot be verified`, async () => {
+    const { dir, entry } = discovered({ "agents/local.md": contents });
+    const f = fake([[builtin, pstack({ status: "active" })]], [entry]);
+    const r = await run(f.bin);
+    assert.equal(r.code, 1, r.stdout);
+    assert.ok(r.stderr.includes(join(dir, "agents/local.md")), r.stderr);
+    assert.match(r.stderr, /could not verify/);
+  });
+}
 
 test("a discovery directory that cannot be read blocks readiness", { skip: process.getuid?.() === 0 }, async () => {
   const { dir, entry } = discovered({ "agents/ok.md": agentFile() });
