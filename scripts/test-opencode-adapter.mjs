@@ -1787,6 +1787,54 @@ test("setup reads a custom agent's mode from its Markdown file", async () => {
   assert.throws(() => setup(file, input, "--preview"), /cannot serve/);
 });
 
+test("setup treats a new native definition after disabled as a fresh agent", async (t) => {
+  const model = "fixture/reader";
+  const disabled = { disabled: true, mode: "subagent", model };
+  for (const [label, id, settings, fields, mode, activeModel, error] of [
+    ["seat", runner, { disabled: true }, "disabled: false", "primary", undefined, /No enabled model/],
+    ["custom", "helper", disabled, "disabled: false", "primary", undefined, /Set its mode/],
+    ["omitted disabled", "helper", disabled, "description: Replacement", "primary", undefined, /Set its mode/],
+    [
+      "explicit replacement",
+      "helper",
+      { ...disabled, steps: 1 },
+      `disabled: false\nmode: subagent\nmodel: ${model}`,
+      "subagent",
+      "reader",
+    ],
+  ]) {
+    await t.test(label, async () => {
+      const name = join("agent reset", label);
+      const dir = join(scratch, name);
+      const file = join(dir, "opencode.json");
+      const rule = join(dir, "rules/pstack-models.md");
+      await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+      await mkdir(dirname(rule));
+      await writeFile(join(dir, ".opencode/agents/current.md"), `---\nname: ${id}\n${fields}\n---\nWork.`);
+      const text = JSON.stringify({
+        plugins: [{ package: target, options: { roleSeats: [runner] } }],
+        agents: { [id]: settings },
+      });
+      await writeFile(file, text);
+      await writeFile(rule, "previous roles\n");
+      const { api } = await location(name);
+      const live = (await api("agent")).find((a) => a.id === id);
+      assert.equal(live?.mode, mode);
+      assert.equal(live?.model?.id, activeModel);
+      assert.equal(live?.steps, undefined);
+      const input = withRoles({ "bug-fix": [id] });
+      for (const action of ["--preview", "--apply"]) {
+        if (!error) setup(file, input, action);
+        else {
+          assert.throws(() => setup(file, input, action), error, action);
+          assert.equal(await readFile(file, "utf8"), text);
+          assert.equal(await readFile(rule, "utf8"), "previous roles\n");
+        }
+      }
+    });
+  }
+});
+
 test("setup merges Markdown agents the way OpenCode discovers them", async () => {
   const input = withRoles({ "interrogate reviewers": ["helper"] });
   const json = (agents) => ({ plugins: [target], agents });
