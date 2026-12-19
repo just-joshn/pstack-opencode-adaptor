@@ -611,6 +611,45 @@ test("setup accepts only read-only reviewers or aliases as Arena cross-judges", 
   ]);
 });
 
+test("setup accepts any agent ID OpenCode registers that fits on a role line", async () => {
+  const dir = join(scratch, "agent ids");
+  await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+  const file = join(dir, "opencode.json");
+  const ids = ["code reviewer", "team:reviewer", "review+fix", "réviseur"];
+  const text = JSON.stringify({
+    plugins: [target],
+    agents: Object.fromEntries(ids.map((id) => [id, { mode: "subagent" }])),
+  });
+  await writeFile(join(dir, ".opencode/agents/docs writer.md"), "---\nmode: subagent\n---\nHelp.");
+  for (const id of [...ids, "docs writer"]) {
+    await writeFile(file, text);
+    setup(file, withRoles({ "interrogate reviewers": [id] }));
+    const rule = await readFile(join(dir, "rules/pstack-models.md"), "utf8");
+    assert.ok(rule.includes(`\ninterrogate reviewers: ${id}\n`), id);
+  }
+  for (const [id, reason] of [
+    ["", /empty/],
+    ["code reviewer, helper", /comma/],
+    ["code\nreviewer", /control/],
+    ["code\treviewer", /control/],
+    [" code reviewer", /space/],
+    ["code reviewer ", /space/],
+    [`${runner} `, /space/],
+    ["pstack/poteto-agent/Runner", /named pstack seat/],
+    ["pstack/poteto-agent/a b", /named pstack seat/],
+  ]) {
+    for (const action of ["--preview", "--apply"]) {
+      await writeFile(file, text);
+      assert.throws(
+        () => setup(file, withRoles({ "interrogate reviewers": [id] }), action),
+        ({ stderr }) => stderr.includes(JSON.stringify(id)) && reason.test(stderr),
+        JSON.stringify({ id, action }),
+      );
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+});
+
 test("setup refuses cross-judges that cannot read the candidates", async () => {
   const rule = (action, effect) => ({ action, resource: "*", effect });
   const judge = (...permissions) => ({ plugins: [target], agents: { [reader]: { permissions } } });
