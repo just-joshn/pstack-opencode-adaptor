@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -899,6 +899,27 @@ test("read-only agents receive the bundled worker instructions once before actin
     assert.deepEqual(first.tools.map((tool) => tool.function.name).sort(), ["glob", "grep", "read"]);
     const external = await api(`session/${id}/permission`, { action: "external_directory", resources: ["/outside"] });
     assert.equal(external.effect, "deny");
+  }
+});
+
+test("a package with empty or blank worker instructions refuses to activate", async () => {
+  for (const [name, rules] of Object.entries({ "empty-worker": "", "blank-worker": " \n\t\n" })) {
+    const copy = join(scratch, `${name}-package`);
+    for (const entry of ["package.json", "src", "skills", "docs", "agents"]) {
+      await cp(new URL(entry, pkg), join(copy, entry), { recursive: true });
+    }
+    await symlink(fileURLToPath(new URL("node_modules", pkg)), join(copy, "node_modules"));
+    await writeFile(join(copy, "skills", "poteto-mode", "worker.md"), rules);
+    await fixture(name, { package: copy, options: { roleSeats: [reader] } });
+    const { api } = await location(name, false);
+    let plugin;
+    for (let i = 0; i < 120 && !["active", "failed"].includes(plugin?.state.status); i++) {
+      if (i) await delay(100);
+      plugin = (await api("plugin")).find(({ id, source }) => id === "pstack" || source?.path === copy);
+    }
+    assert.equal(plugin?.state.status, "failed", `${name}: ${JSON.stringify(plugin)}`);
+    assert.match(JSON.stringify(plugin.state), /worker\.md/, name);
+    assert.throws(() => readiness(join(scratch, name)), { status: 1 }, name);
   }
 });
 

@@ -102,7 +102,7 @@ function session(id, directory, time, extra = {}) {
 const recent = () => ({ created: Date.now() - 60_000, updated: Date.now() - 60_000 });
 const old = () => ({ created: Date.now() - 40 * 86_400_000, updated: Date.now() - 30 * 86_400_000 });
 
-function audit(fx) {
+function auditRows(fx) {
   const res = spawnSync("bash", [SCRIPT, "-b", "main", fx.repo], {
     encoding: "utf8",
     env: {
@@ -113,10 +113,15 @@ function audit(fx) {
     },
   });
   assert.equal(res.status, 0, res.stderr);
-  const [, header, line] = res.stdout.trimEnd().split("\n");
-  assert.ok(line, res.stdout);
+  const [, header, ...lines] = res.stdout.trimEnd().split("\n");
+  assert.ok(lines.length, res.stdout);
   const keys = header.split("\t");
-  const row = Object.fromEntries(line.split("\t").map((value, i) => [keys[i], value]));
+  return lines.map((line) => Object.fromEntries(line.split("\t").map((value, i) => [keys[i], value])));
+}
+
+function audit(fx) {
+  const [row, extra] = auditRows(fx);
+  assert.equal(extra, undefined);
   assert.equal(row.WORKTREE, fx.wt);
   return row;
 }
@@ -233,6 +238,26 @@ test("a recent session elsewhere that names a path in the worktree marks it rece
     const r = audit(fx);
     assert.equal(r.SESSION, "ses_main", key);
     assert.equal(r.BUCKET, "verify-recent-chat", key);
+  }
+});
+
+test("a recent session in one worktree that names a path in a sibling worktree marks both recent", () => {
+  for (const key of ["messages", "inbox"]) {
+    for (const [home, named] of [
+      ["alpha", "beta"],
+      ["beta", "alpha"],
+    ]) {
+      const fx = fixture("alpha");
+      git(fx.repo, "worktree", "add", "-q", "--detach", join(fx.dir, "beta"), "main");
+      const text = { type: "user", payload: { text: `Review ${join(fx.dir, named, "report.txt")}` } };
+      stubOpencode(fx, page(session("ses_home", join(fx.dir, home), recent())), { ses_home: { [key]: [text] } });
+      const rows = auditRows(fx);
+      assert.deepEqual(
+        rows.map((r) => [r.WORKTREE, r.SESSION, r.BUCKET]).sort(),
+        ["alpha", "beta"].map((name) => [join(fx.dir, name), "ses_home", "verify-recent-chat"]),
+        `${key} ${home}`,
+      );
+    }
   }
 });
 
