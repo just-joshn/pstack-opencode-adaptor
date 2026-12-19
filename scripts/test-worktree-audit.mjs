@@ -322,6 +322,8 @@ test("a literal path mention must start at the worktree path, not inside another
     [`Review:\n${fx.wt}/a.txt`, true],
     [`Review ("${fx.wt}").`, true],
     [`Review:(${fx.wt}).`, true],
+    [`echo fixture |${fx.wt}/bin/check`, true],
+    [`|${fx.wt}/a.txt|review|`, true],
     [`Review ${fx.dir}/foreign${fx.wt}`, false],
     [`Review "${fx.dir}/foreign\\n${fx.wt}/a.txt"`, false],
     [`Review ${fx.dir}/foreign${fx.wt}, then ${fx.wt}/a.txt`, true],
@@ -468,6 +470,39 @@ test("a prose file URL marks only the longest sibling it names", () => {
       ),
       text,
     );
+  }
+});
+
+test("a prose file URL starts at a token boundary, not inside another path", () => {
+  const fx = fixture();
+  const uri = pathToFileURL(fx.wt).href;
+  for (const [text, named] of [
+    [`Review ${fx.dir}/foreign${uri}.`, false],
+    [`Review ${fx.dir}/foreign/${uri}.`, false],
+    [`Review "${fx.dir}/foreign\\n${uri}"`, false],
+    [`Review (${uri}).`, true],
+    [`Review:\n${uri}`, true],
+    [`Review ${fx.dir}/foreign${uri}, then ${uri}`, true],
+  ]) {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+      ses_main: { inbox: [{ type: "user", payload: { text } }] },
+    });
+    const row = audit(fx);
+    assert.deepEqual([row.SESSION, row.BUCKET], named ? ["ses_main", "verify-recent-chat"] : ["-", "safe"], text);
+  }
+});
+
+test("pipes delimit prose file URLs with no intervening spaces", () => {
+  const fx = fixture();
+  const alias = join(fx.dir, "alias|copy");
+  symlinkSync(fx.wt, alias);
+  const uri = pathToFileURL(alias).href;
+  const foreign = pathToFileURL(fx.repo).href;
+  for (const text of [`|${uri}|review|`, `|${foreign}|${uri}|`]) {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+      ses_main: { inbox: [{ type: "user", payload: { text } }] },
+    });
+    assert.equal(audit(fx).BUCKET, "verify-recent-chat", text);
   }
 });
 
