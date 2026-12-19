@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { type Agent, Model, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
-import { decodeReviewers, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
+import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const root = new URL("../", import.meta.url)
 const adapter = fileURLToPath(new URL("docs/harness/opencode.md", root))
@@ -172,7 +172,7 @@ export default Plugin.define({
           if (settings.steps) agent.steps = settings.steps
           if (settings.color) agent.color = settings.color
           if (settings.request) Object.assign(agent.request, settings.request)
-          if (settings.permissions) agent.permissions.push(...settings.permissions)
+          if (settings.permissions) agent.permissions.push(...settings.permissions.map(expandHome))
         })
       }
     })

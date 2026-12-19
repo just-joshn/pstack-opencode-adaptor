@@ -32,7 +32,7 @@ import {
 import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
 import { allowsNonemptyResource, wildcard } from "./permissions.mjs"
-import { decodeReviewers, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
+import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const budgets = { small: "medium", medium: "high", large: "xhigh" }
 const planSchema = Schema.Struct({
@@ -306,11 +306,6 @@ function checkPlugin(policies, target, base) {
 }
 
 function checkRole(role, id, agent, effective) {
-  // OpenCode expands these when it loads config, but not in rules the plugin pushes.
-  const expandHome = (rule) =>
-    ["read", "edit", "external_directory"].includes(rule.action)
-      ? { ...rule, resource: rule.resource.replace(/^(?:~|\$HOME)(?=\/|$)/, homedir) }
-      : rule
   const permissions = [
     ...legacyRules(legacyToolEntries(effective.tools)),
     ...legacyRules(legacyPermissionEntries(effective.permission)),
@@ -327,11 +322,11 @@ function checkRole(role, id, agent, effective) {
     if (!isReviewer(id)) fail("Choose a pstack/readonly seat.")
   }
   const defaults = Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
-  const local = agent?.permissions ?? []
+  const local = (agent?.permissions ?? []).map(expandHome)
   // OpenCode applies global rules after plugin transforms and before native agent settings.
   const rules = isReviewer(id)
     ? [...local, ...permissions]
-    : [...defaults, ...permissions, ...local.map(expandHome)]
+    : [...defaults, ...permissions, ...local]
   const denied = (action) =>
     (isReviewer(id) && !reviewerActions.includes(action)) ||
     !allowsNonemptyResource(
@@ -442,10 +437,12 @@ function setup() {
     if (!current.instructions?.includes(rule)) set(["instructions", -1], rule)
   }
   const updated = { ...options, roleSeats: [...registered], readonlyAgents: reviewers }
+  if (Schema.decodeUnknownExit(agents, strict)(expanded(reviewers, base))._tag === "Failure")
+    throw new Error("Invalid reviewer settings")
   // OpenCode passes plugin options with unset placeholders as empty strings.
   const applied = decodeReviewers(expanded(reviewers, base, true))
   for (const id of selected) {
-    const settings = isReviewer(id) ? applied[id] : native[id]
+    const settings = isReviewer(id) ? applied[id] : effective.agents?.[id]
     if (settings?.disabled || !(models[id] ?? settings?.model))
       throw new Error(`No enabled model for ${id}`)
   }
