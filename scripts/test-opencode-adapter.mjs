@@ -62,6 +62,13 @@ const provider = createServer(async (request, response) => {
     response.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
     return;
   }
+  if (last.role === "user" && last.content.startsWith("Judge the candidate at ")) {
+    const args = JSON.stringify({ path: last.content.slice("Judge the candidate at ".length) });
+    const call = { index: 0, id: "call_judge", type: "function", function: { name: "read", arguments: args } };
+    const choice = { index: 0, delta: { tool_calls: [call] }, finish_reason: "tool_calls" };
+    response.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
+    return;
+  }
   response.end('data: {"choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
 });
 
@@ -584,6 +591,27 @@ test("setup refuses cross-judges that cannot read the candidates", async () => {
       true,
     ],
   ]);
+});
+
+test("setup refuses cross-judges that OpenCode keeps out of every directory outside the project", async () => {
+  const outside = (effect, resource = "*") => ({ action: "external_directory", resource, effect });
+  const policy = (resource) => ({ action: "tool.use", resource: `external_directory:${resource}`, effect: "deny" });
+  const judge = (permissions, global = {}) => ({ plugins: [target], agents: { [reader]: { permissions } }, ...global });
+  await assertRoleSetup("judge-outside", [
+    [{ plugins: [target] }, plan, true],
+    [judge([outside("deny")]), plan, false],
+    [{ plugins: [target], permissions: [outside("deny")] }, plan, false],
+    [{ plugins: [target], policies: [policy("*")] }, plan, false],
+    [judge([outside("allow")], { permissions: [outside("deny")] }), plan, false],
+    [judge([outside("deny")], { permissions: [outside("allow")] }), plan, true],
+    [{ plugins: [target], permissions: [outside("deny", "/blocked/*")] }, plan, true],
+    [{ plugins: [target], policies: [policy("/blocked/*")] }, plan, true],
+  ]);
+  const file = join(scratch, "judge-outside", "opencode.json");
+  await writeFile(file, JSON.stringify({ plugins: [target], permissions: [outside("deny")] }));
+  assert.throws(() => setup(file, plan, "--preview"), {
+    stderr: /Choose an agent allowed to read and reach directories outside the project\./,
+  });
 });
 
 test("setup refuses workers that cannot edit for roles that write code", async () => {
@@ -1389,7 +1417,62 @@ test("read-only agents receive the bundled worker instructions once before actin
     if (agent === reader) assert.ok(contents.some((content) => content.includes(customSystem)));
     assert.deepEqual(first.tools.map((tool) => tool.function.name).sort(), ["glob", "grep", "read"]);
     const external = await api(`session/${id}/permission`, { action: "external_directory", resources: ["/outside"] });
-    assert.equal(external.effect, "deny");
+    assert.equal(external.effect, "allow");
+  }
+});
+
+test("a read-only judge reads Arena candidates outside the project unless the user denies the directory", async () => {
+  const { api, directory, projectID, session } = await location("worktree");
+  const sibling = join(scratch, "arena-candidate-git");
+  git(directory, "worktree", "add", "--detach", sibling);
+  const managed = (await api("worktree", { projectID, from: directory, name: "arena-candidate" })).directory;
+  const temporary = join(scratch, "arena-tmp", "candidate-1");
+  await mkdir(temporary, { recursive: true });
+  const candidates = { "git worktree": sibling, "OpenCode worktree": managed, "temp folder": temporary };
+  for (const [label, folder] of Object.entries(candidates)) {
+    const file = join(folder, "candidate.txt");
+    await writeFile(file, `CANDIDATE ${label}`);
+    const { id } = await session(reader, { model: { providerID: "fixture", id: "reader" } });
+    const text = `Judge the candidate at ${file}`;
+    await api(`session/${id}/prompt`, { text });
+    await api(`experimental/session/${id}/wait`, {});
+    const result = requests
+      .filter(({ messages }) => messages.some((message) => message.content === text))
+      .flatMap(({ messages }) => messages)
+      .find(({ role }) => role === "tool");
+    assert.match(JSON.stringify(result?.content), new RegExp(`CANDIDATE ${label}`), label);
+    const check = async (action, resource) =>
+      (await api(`session/${id}/permission`, { action, resources: [resource] })).effect;
+    assert.equal(await check("read", join(folder, ".env")), "ask", label);
+    for (const [action, resource] of [
+      ["edit", file],
+      ["shell", `cat ${file}`],
+      ["subagent", "general"],
+      ["execute", "*"],
+    ])
+      assert.equal(await check(action, resource), "deny", `${label}: ${action}`);
+  }
+
+  const deny = { action: "external_directory", resource: "*", effect: "deny" };
+  for (const [name, restrict] of [
+    [
+      "judge-denied-settings",
+      (config) => (config.plugins[0].options.readonlyAgents = { [reader]: { permissions: [deny] } }),
+    ],
+    ["judge-denied-global", (config) => (config.permissions = [deny])],
+  ]) {
+    await fixture(name, { package: target, options: { roleSeats: [reader] } });
+    const file = join(scratch, name, "opencode.json");
+    const config = JSON.parse(await readFile(file, "utf8"));
+    restrict(config);
+    await writeFile(file, JSON.stringify(config));
+    const restricted = await location(name);
+    const { id } = await restricted.session(reader);
+    const external = await restricted.api(`session/${id}/permission`, {
+      action: "external_directory",
+      resources: [`${temporary}/*`],
+    });
+    assert.equal(external.effect, "deny", name);
   }
 });
 
@@ -1438,14 +1521,13 @@ test("OpenCode enforces the readonly allowlist and denies bootstrap actions with
   assert.match(bootstrap.description, /\bidle\b/i);
   assert.match(bootstrap.system, /\bready\b.*\bstop\b/i);
 
-  const reads = { read: "sample file.txt", glob: "**/*.txt", grep: "sample" };
+  const reads = { read: "sample file.txt", glob: "**/*.txt", grep: "sample", external_directory: "/outside/*" };
   const blocked = {
     edit: "sample file.txt",
     shell: "echo fixture",
     execute: "*",
     subagent: "pstack/poteto-agent",
     question: "*",
-    external_directory: "/outside",
     pstack_fixture_mutator: "*",
   };
   async function permission(agent, cases) {
