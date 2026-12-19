@@ -322,7 +322,9 @@ test("setup requires a resource allowed by both the agent and tool policy", asyn
     [restricted(runner, "shell", "git status", "git status"), plan, false],
     [restricted(runner, "shell", "git *", "git status"), plan, true],
     [restricted(reader, "read", "candidate.txt", "candidate.txt"), plan, false],
-    [restricted(reader, "read", "candidate.txt", "other.txt"), plan, true],
+    [restricted(reader, "read", "candidate.txt", "other.txt"), plan, false],
+    [restricted(reader, "read", "/candidates/*", "/candidates/*"), plan, false],
+    [restricted(reader, "read", "/candidates/*", "/candidates/other.txt"), plan, true],
   ]);
 });
 
@@ -630,6 +632,19 @@ test("setup refuses cross-judges that OpenCode keeps out of every directory outs
     [judge([outside("deny")], { permissions: [outside("allow")] }), plan, false],
     [{ plugins: [target], permissions: [outside("deny", "/blocked/*")] }, plan, true],
     [{ plugins: [target], policies: [policy("/blocked/*")] }, plan, true],
+    [judge([outside("deny", "/blocked/*")]), plan, true],
+    [judge([outside("deny", "/*")]), plan, false],
+    [{ plugins: [target], policies: [policy("/*")] }, plan, false],
+    [judge([outside("deny"), outside("allow", "relative/*")]), plan, false],
+    [judge([outside("deny"), outside("allow", "/candidates/*")]), plan, true],
+    [
+      judge([
+        { action: "read", resource: "*", effect: "deny" },
+        { action: "read", resource: "candidate.txt", effect: "allow" },
+      ]),
+      plan,
+      false,
+    ],
   ]);
   const file = join(scratch, "judge-outside", "opencode.json");
   await writeFile(file, JSON.stringify({ plugins: [target], permissions: [outside("deny")] }));
