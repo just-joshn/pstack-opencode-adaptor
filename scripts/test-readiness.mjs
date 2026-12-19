@@ -148,6 +148,16 @@ for (const { label, files, id } of [
     files: { "agents/local.md": '--- json\n{ "name": "pstack/readonly/old" }\n---\nReview only.\n' },
     id: "pstack/readonly/old",
   },
+  {
+    label: "YAML merge key",
+    files: { "agents/local.md": agentFile("defaults: &defaults {name: pstack/readonly/old}\n<<: *defaults\n") },
+    id: "pstack/readonly/old",
+  },
+  {
+    label: "closing delimiter with inline text",
+    files: { "agents/local.md": "---\nname: pstack/readonly/old\n--- Review.\n" },
+    id: "pstack/readonly/old",
+  },
 ]) {
   test(`a native Markdown reviewer from a ${label} blocks readiness`, async () => {
     const { dir, entry } = discovered(files);
@@ -172,6 +182,8 @@ test("unrelated Markdown agents and other files in discovery directories do not 
     "agents/late.md": "\n---\nname: pstack/readonly/old\n---\n",
     "agents/dashes.md": "----\nname: pstack/readonly/old\n----\n",
     "agents/long.markdown": agentFile("name: pstack/readonly/old\n"),
+    "agents/pstack/readonly/other.md": agentFile("<<: {name: unrelated}\n"),
+    "agents/override.md": agentFile("<<: {name: pstack/readonly/old}\nname: unrelated\n"),
   });
   const f = fake(
     [[builtin, pstack({ status: "active" })]],
