@@ -756,6 +756,60 @@ test("setup refuses outside-directory rules that only a non-canonical directory 
   ]);
 });
 
+test("setup answers ordinary secret-file denylists quickly and still refuses one that covers every allowed path", async () => {
+  const rule = (action, resource, effect) => ({ action, resource, effect });
+  const secrets = ["*.pem", "*.key", "*secret*", "*/.git/*", "*/node_modules/*", "*credentials*", "*/dist/*"];
+  const more = ["*.p12", "*id_rsa*", "*token*", "*password*"];
+  const globs = [
+    ...secrets,
+    ...more,
+    "~/.ssh/*",
+    "~/.aws/*",
+    "*.env",
+    "*/.env.*",
+    "*/build/*",
+    "*/.cache/*",
+    "*/private/*",
+    "*.sqlite",
+    "*/.npmrc",
+  ];
+  const denylist = (folder) => [
+    rule("read", "*", "deny"),
+    rule("read", folder, "allow"),
+    ...[...secrets, ...more].map((resource) => rule("read", resource, "deny")),
+  ];
+  const folders = [
+    rule("*", "*", "deny"),
+    ...["~/src/*", "~/work/*"].flatMap((resource) =>
+      ["read", "external_directory", "edit"].map((action) => rule(action, resource, "allow")),
+    ),
+    rule("shell", "*", "allow"),
+    ...globs.flatMap((resource) => ["read", "external_directory"].map((action) => rule(action, resource, "deny"))),
+  ];
+  const fallback = {
+    ...seat({ permissions: [rule("read", "*", "deny"), rule("read", "/a/*", "allow")] }),
+    policies: [rule("tool.use", "read:*", "deny"), rule("tool.use", "read:*.md", "allow")],
+  };
+  const dir = join(scratch, "denylists");
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, "opencode.json");
+  const env = { HOME: "/home/dev" };
+  for (const [original, accepted] of [
+    [seat({ permissions: denylist("~/src/*") }), true],
+    [seat({ permissions: folders }), true],
+    [seat({ permissions: denylist("/srv/secret/*") }), false],
+    [fallback, true],
+  ]) {
+    await writeFile(file, JSON.stringify(original));
+    const started = performance.now();
+    const label = JSON.stringify(original);
+    if (!accepted) assert.throws(() => setup(file, plan, "--preview", env), /cannot serve|too complex/, label);
+    else setup(file, plan, "--preview", env);
+    if (accepted && original.agents[runner].permissions.length === 13)
+      assert.ok(performance.now() - started < 2000, `${performance.now() - started} ms`);
+  }
+});
+
 test("setup refuses workers that cannot edit for roles that write code", async () => {
   const writer = {
     plugins: [target],
