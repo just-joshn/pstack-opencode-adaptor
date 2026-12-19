@@ -22,7 +22,9 @@ function physical(directory) {
 
 const trees = process.argv.slice(2).map((path) => ({ path, real: physical(path) }));
 const under = (directory, root) => directory === root || directory.startsWith(root + sep);
-const elsewhere = [];
+const recent = [];
+const historical = [];
+const cutoff = Date.now() - RECENT;
 let unlocatedBusy = false;
 
 function record({ id, parentID, location, time }) {
@@ -36,7 +38,7 @@ function record({ id, parentID, location, time }) {
   inside.forEach((tree) => note(tree, found));
   if (inside.length === trees.length) return;
   if (!inside.length && busy && !existsSync(dir)) unlocatedBusy = true;
-  if (busy || Date.now() - updated < RECENT) elsewhere.push({ id, found });
+  (busy || updated > cutoff ? recent : historical).push({ id, found });
 }
 
 function note(tree, found) {
@@ -45,8 +47,6 @@ function note(tree, found) {
     tree.last = found;
 }
 
-// A session that runs elsewhere still uses a worktree when its messages name
-// a path inside it. Only sessions that could mark a worktree recent are read.
 function mentions(text, tree) {
   return [tree.path, tree.real].some((path) => {
     const needle = JSON.stringify(path).slice(1, -1);
@@ -144,36 +144,57 @@ function paged(operation, fixed, first, each) {
       maxBuffer: 1 << 30,
     });
     const page = JSON.parse(text);
-    each(page);
     next = page.cursor?.next;
     if (next != null && (typeof next !== "string" || !next || seen.has(next) || seen.size >= 499))
       throw new Error(`Incomplete ${operation}`);
+    if (each(page) === false) return;
     seen.add(next);
   } while (next);
 }
 
-const server = process.env.PSTACK_OPENCODE_SERVER;
-const args = [...(server ? ["--server", server] : []), "api"];
-paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEach(record));
-for (const { id, found } of elsewhere) {
+function scanSession({ id, found }, candidates, historical = false) {
   const scan = (page) => {
     const { attachments, text } = evidence(page);
     const { plain, paths } = decodeFileURLs(text);
-    for (const tree of trees) {
+    for (const tree of candidates) {
       if (
         mentions(text, tree) ||
         mentions(plain, tree) ||
         paths.some((path) => resolvesInto(path, tree)) ||
         attachments.some((path) => resolvesInto(path, tree))
-      )
+      ) {
         note(tree, found);
+        if (historical) candidates.delete(tree);
+      }
     }
+    return candidates.size > 0;
   };
   paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
-  paged("session.inbox.list", [`sessionID=${id}`], [], scan);
+  if (candidates.size) paged("session.inbox.list", [`sessionID=${id}`], [], scan);
 }
 
-for (const { last } of trees) {
-  if (unlocatedBusy && !last?.busy) console.log("unknown");
+const server = process.env.PSTACK_OPENCODE_SERVER;
+const args = [...(server ? ["--server", server] : []), "api"];
+paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEach(record));
+for (const session of recent) scanSession(session, new Set(trees));
+if (!unlocatedBusy) {
+  historical.sort((a, b) => b.found.updated - a.found.updated);
+  for (const session of historical) {
+    const candidates = new Set(
+      trees.filter(
+        (tree) => !tree.unknownHistory && !tree.last?.busy && (tree.last?.updated ?? -1) < session.found.updated,
+      ),
+    );
+    if (!candidates.size) continue;
+    try {
+      scanSession(session, candidates, true);
+    } catch {
+      for (const tree of candidates) tree.unknownHistory = true;
+    }
+  }
+}
+
+for (const { last, unknownHistory } of trees) {
+  if (unknownHistory || (unlocatedBusy && !last?.busy)) console.log("unknown");
   else console.log(last ? `${Math.floor(last.updated / 1000)} ${Number(last.busy)} ${last.session}` : "none");
 }
