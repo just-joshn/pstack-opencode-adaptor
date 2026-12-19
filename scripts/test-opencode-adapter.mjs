@@ -623,6 +623,14 @@ test("setup refuses cross-judges that OpenCode keeps out of every directory outs
   const outside = (effect, resource = "*") => ({ action: "external_directory", resource, effect });
   const policy = (resource) => ({ action: "tool.use", resource: `external_directory:${resource}`, effect: "deny" });
   const judge = (permissions, global = {}) => ({ plugins: [target], agents: { [reader]: { permissions } }, ...global });
+  const only = (action, resource) => [
+    { action, resource: "*", effect: "deny" },
+    { action, resource, effect: "allow" },
+  ];
+  const reviewer = (permissions, global) => ({
+    plugins: [{ package: target, options: { readonlyAgents: { [reader]: { permissions } } } }],
+    permissions: global,
+  });
   await assertRoleSetup("judge-outside", [
     [{ plugins: [target] }, plan, true],
     [judge([outside("deny")]), plan, false],
@@ -645,6 +653,10 @@ test("setup refuses cross-judges that OpenCode keeps out of every directory outs
       plan,
       false,
     ],
+    [judge([...only("read", "/a/*"), ...only("external_directory", "/b/*")]), plan, false],
+    [judge([...only("read", "/a/*"), ...only("external_directory", "/a/sub/*")]), plan, true],
+    [reviewer(only("external_directory", "/b/*"), only("read", "/a/*")), plan, false],
+    [reviewer(only("external_directory", "/a/*"), only("read", "/a/sub/*")), plan, true],
   ]);
   const file = join(scratch, "judge-outside", "opencode.json");
   await writeFile(file, JSON.stringify(judge([outside("deny")])));
@@ -671,6 +683,7 @@ test("setup refuses workers that cannot edit for roles that write code", async (
 
 test("setup refuses workers that cannot read pstack's instructions or reach worktrees outside the project", async () => {
   const rule = (action, resource, effect) => ({ action, resource, effect });
+  const only = (action, resource) => [rule(action, "*", "deny"), rule(action, resource, "allow")];
   const writersOnly = withRoles({ "swarm workers": ["auto"], "judgment and prose": ["auto"] });
   await assertRoleSetup("worker-reach", [
     [seat({ permissions: [rule("read", "*", "deny")] }), writersOnly, false],
@@ -681,6 +694,34 @@ test("setup refuses workers that cannot read pstack's instructions or reach work
       seat({ permissions: [rule("external_directory", "*", "deny"), rule("external_directory", "/work/*", "allow")] }),
       writersOnly,
       true,
+    ],
+    ...[
+      ["/a/*", "/b/*", false],
+      ["/a/*", "/a/*", true],
+      ["/a/sub/*", "/a/*", true],
+      ["/a/*", "/a/sub/*", true],
+      ["/a/x/*", "/a/y/*", false],
+    ].map(([read, directory, accepted]) => [
+      seat({ permissions: [...only("read", read), ...only("external_directory", directory)] }),
+      writersOnly,
+      accepted,
+    ]),
+    [
+      {
+        plugins: [target],
+        permissions: [...only("external_directory", "/reference/*"), rule("read", "/reference/*", "deny")],
+      },
+      writersOnly,
+      false,
+    ],
+    [
+      {
+        plugins: [target],
+        permissions: only("read", "/a/*"),
+        policies: [{ action: "tool.use", resource: "external_directory:/a/*", effect: "deny" }],
+      },
+      writersOnly,
+      false,
     ],
   ]);
   const file = join(scratch, "worker-reach", "opencode.json");
