@@ -176,10 +176,20 @@ Continue the calling workflow's style checks, tests, and PR steps.
 
 Use OpenCode V2 [automation](https://opencode.ai/docs/build/api/#tag-experimental) in place of Cursor's `/loop`. The automation wakes the session. Follow the calling playbook's own finish rule.
 
-1. In the session that owns the run, use `tools.automation.create` in Code Mode. Use `automation_create` instead if the session exposes it directly. Set `trigger: { type: "every", every: "30 minutes" }` and adjust the interval to when a recheck is useful. Use `action: { type: "prompt", prompt: "<wake brief>" }` and omit `to` to wake the same session. Give the brief the predicate, the decision log path, and the next check. Tell the session to reread the checkpoint and do nothing if the run is paused or ended.
+Use the tool names the session exposes. [Without Code Mode](https://opencode.ai/docs/tools/#execute), the watch and prompt wake use the direct tools:
+
+| Code Mode | Direct tool |
+| --- | --- |
+| `tools.opencode.list_mcp_events` | `opencode_list_mcp_events` |
+| `tools.automation.create` | `automation_create` |
+| `tools.automation.list` | `automation_list` |
+| `tools.automation.pause` | `automation_pause` |
+| `tools.automation.resume` | `automation_resume` |
+
+1. In the session that owns the run, create an automation with `trigger: { type: "every", every: "30 minutes" }` and adjust the interval to when a recheck is useful. Use `action: { type: "prompt", prompt: "<wake brief>" }` and omit `to` to wake the same session. Give the brief the predicate, the decision log path, and the next check. Tell the session to reread the checkpoint and do nothing if the run is paused or ended.
 2. If there is an event worth watching, keep a longer timer as fallback. Use `tools.opencode.list_mcp_events` for a connected MCP server that advertises push delivery. Create a second automation with `trigger: { type: "event", server, event }` and supply advertised `args` if needed. Create the event watch from the local session tool. HTTP cannot authorize it. If there's no push event, use a watcher subagent only if it can await the real signal and report back. Re-arm it only if the run needs another event. If there's no watcher, use the heartbeat to check for the event.
 3. Record each automation ID and any watcher subagent ID in the decision log. Use `tools.automation.list` to verify the automations are active. Keep the OpenCode service running. If the session doesn't expose the automation tools, use the documented API for timers and pass the owning `sessionID` when you create them. If no wake can be armed, report that the run has no unattended wake.
-4. When the playbook verifies its finish condition, reaches a real blocker, or gets an explicit stop, pause each active automation for the run with `tools.automation.pause({ id })`. Stop any watcher subagent and verify no wake remains active. A `type: "code"` action can persist JSON `state`, wake the same session with `{ send: { prompt } }`, and return `done: true` when its own check verifies the finish condition. That stops only the current automation. Stop its siblings too. Use `expires` only for an agreed time limit, never as proof of completion.
+4. When the playbook verifies its finish condition, reaches a real blocker, or gets an explicit stop, pause each active automation for the run with `tools.automation.pause({ id })`. Stop any watcher subagent and verify no wake remains active. With `execute` permission, a `type: "code"` action can persist JSON `state`, wake the same session with `{ send: { prompt } }`, and return `done: true` when its own check verifies the finish condition. That stops only the current automation. Stop its siblings too. Use `expires` only for an agreed time limit, never as proof of completion.
 5. On an explicit pause, stop the wakes and record their IDs in the resume note. Resume only on request. In the original session, call `tools.automation.resume({ id })` for the paused automations the run still needs. In a new session, leave the old automations paused and create new ones after you reconstruct the run. Re-arm any watcher subagent the run still needs.
 
 ## Cursor-only features
