@@ -138,7 +138,42 @@ function mode(id, agent) {
   return agent && !id.startsWith("pstack/") ? "primary" : "subagent"
 }
 
-function checkRole(role, id, agent, permissions = []) {
+const blanket = (resource) =>
+  resource.includes("*") && ["", "?"].includes(resource.replaceAll("*", ""))
+
+// Rules apply in order and the last match wins. Something stays reachable
+// unless the last blanket rule denies and every later exception is denied again.
+function closed(rules) {
+  let open = []
+  let shut = false
+  for (const { resource, effect } of rules) {
+    if (blanket(resource)) shut = effect === "deny"
+    if (blanket(resource) || !shut) open = []
+    else if (effect !== "deny") open.push(resource)
+    else open = open.filter((exception) => !wildcard(resource, exception))
+  }
+  return shut && !open.length
+}
+
+function statements(effective, action) {
+  return [...(effective.experimental?.policies ?? []), ...(effective.policies ?? [])].filter(
+    (statement) => statement.action === action,
+  )
+}
+
+// A tool.use resource is "<action>:<value>", or a bare wildcard over both.
+function toolPolicies(effective, action) {
+  return statements(effective, "tool.use").flatMap(({ resource, effect }) => {
+    const split = resource.indexOf(":")
+    if (split < 0) return blanket(resource) ? [{ resource, effect }] : []
+    return wildcard(resource.slice(0, split), action)
+      ? [{ resource: resource.slice(split + 1), effect }]
+      : []
+  })
+}
+
+function checkRole(role, id, agent, effective) {
+  const permissions = effective.permissions ?? []
   const fail = (fix) => {
     throw new Error(`${id} cannot serve ${role}. ${fix}`)
   }
@@ -150,13 +185,9 @@ function checkRole(role, id, agent, permissions = []) {
   if (!needs[role]) return
   const defaults = Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
   const rules = [...defaults, ...permissions, ...(agent?.permissions ?? [])]
-  const denied = (action) => {
-    const matching = rules.filter((rule) => wildcard(rule.action, action))
-    const last = matching.findLastIndex(
-      ({ resource }) => resource.includes("*") && ["", "?"].includes(resource.replaceAll("*", "")),
-    )
-    return last >= 0 && matching.slice(last).every(({ effect }) => effect === "deny")
-  }
+  const denied = (action) =>
+    closed(rules.filter((rule) => wildcard(rule.action, action))) ||
+    closed(toolPolicies(effective, action))
   if (isReviewer(id) || needs[role].some(denied))
     fail(`Choose an agent allowed to ${needs[role].join(" and ")}.`)
 }
@@ -183,6 +214,12 @@ function setup() {
   if (matches.length !== 1 || control?.startsWith("-")) {
     throw new Error("Expected one enabled pstack package matching the supplied target.")
   }
+  const names = [target, resolve(base, target), "pstack"]
+  const policy = statements(effective, "plugin.use").findLast(({ resource }) =>
+    names.some((name) => wildcard(resource, name)),
+  )
+  if (policy?.effect === "deny")
+    throw new Error("A plugin.use policy keeps pstack from loading. Allow pstack before setup.")
   const entry = plugins[index]
   const options = typeof entry === "string" ? {} : (entry.options ?? {})
   if (!Schema.is(optionsSchema)(effective.plugins[index].options ?? {}))
@@ -198,6 +235,8 @@ function setup() {
     )
   }
   for (const [id, settings] of Object.entries(native)) {
+    if (id !== expanded(id, base) && isReviewer(expanded(id, base)))
+      throw new Error(`Write the reviewer ID as a literal key, not a substitution: ${id}`)
     if (!isReviewer(id)) continue
     if (id !== readonlyAgent && !seatID.test(id)) throw new Error(`Invalid reviewer ID: ${id}`)
     if (reviewers[id]) throw new Error(`Resolve duplicate reviewer settings: ${id}`)
@@ -257,7 +296,7 @@ function setup() {
     const agent = isReviewer(id)
       ? planned.plugins[index].options.readonlyAgents[id]
       : planned.agents?.[id]
-    checkRole(role, id, aliases.includes(id) ? undefined : agent, planned.permissions)
+    checkRole(role, id, aliases.includes(id) ? undefined : agent, planned)
   }
   if (action === "--preview") {
     console.log(mapping)
