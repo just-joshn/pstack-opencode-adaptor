@@ -23,7 +23,7 @@
 - The worktree audit checks paginated session results, prioritizes running turns, and follows symlink paths after a subdirectory rename. Missing evidence prompts verification before cleanup.
 - Setup checks that permissions and `tool.use` policies leave a common resource available. It matches local `plugin.use` policies by absolute path and merges Markdown settings by agent ID, including frontmatter `name` overrides.
 - Setup accepts an unset `{env:...}` value, writes through a symlinked config and keeps the file mode.
-- The worktree audit checks messages and queued prompts for paths in other checkouts, including siblings in the same audit.
+- The worktree audit checks messages and queued prompts within the main checkout's OpenCode project. It resolves attachment URLs exactly and recovers the newest historical match when no newer session already proves the result.
 - Statechart reports errors thrown by custom views on Node 26.
 - A reviewer whose model is an unset `{env:...}` value no longer stops the plugin from loading after setup moves it. The plugin skips reviewer settings that do not decode, as OpenCode skips such a native agent. Setup still refuses settings that are invalid for another reason, and refuses a role whose only model is an unset placeholder.
 - A reviewer moved to `options.readonlyAgents` keeps its `~` and `$HOME` path rules. Setup expands those prefixes in `read`, `edit` and `external_directory` rules before it checks a role, as OpenCode does.
