@@ -454,10 +454,15 @@ function setup() {
       const ids = plan.roles[role]
       if (!ids?.length) throw new Error(`Missing choices for ${role}`)
       for (const id of ids) {
-        if (!/^[\w./-]+$/.test(id)) throw new Error(`Invalid agent for ${role}`)
+        const invalid = (why) => new Error(`Agent ID ${JSON.stringify(id)} for ${role} ${why}`)
+        if (!id) throw invalid("is empty.")
+        if (id.includes(",")) throw invalid("has a comma, which separates IDs on its role line.")
+        if (/[\p{Cc}\u2028\u2029]/u.test(id))
+          throw invalid("has a line break or other control character.")
+        if (/^\s|\s$/.test(id)) throw invalid("starts or ends with white space.")
         checks.push([role, id])
         if (!id.startsWith("pstack/")) continue
-        if (!seatID.test(id)) throw new Error(`Expected a named pstack seat: ${id}`)
+        if (!seatID.test(id)) throw invalid("is not a named pstack seat.")
         selected.add(id)
         registered.add(id)
       }
