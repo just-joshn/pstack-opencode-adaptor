@@ -490,7 +490,7 @@ test("setup rejects panel members without the tools their role needs", async () 
   }
   for (const [original, input = plan] of [
     [restricted(deny("edit"), { action: "edit", resource: "src/*", effect: "allow" })],
-    [restricted(deny("edit", "secrets/*"), deny("shell"))],
+    [restricted(deny("edit", "secrets/*"), deny("execute"))],
     [
       { plugins: [target], agents: { explore: { permissions: [{ action: "*", resource: "*", effect: "allow" }] } } },
       roles("interrogate reviewers", ["explore", "custom"]),
@@ -499,6 +499,81 @@ test("setup rejects panel members without the tools their role needs", async () 
     await writeFile(file, JSON.stringify(original));
     setup(file, input, "--preview");
   }
+});
+
+async function assertRoleSetup(name, cases) {
+  const file = join(scratch, `${name}.json`);
+  for (const [original, input, accepted] of cases) {
+    const text = JSON.stringify(original);
+    const label = JSON.stringify([original, input.roles, input.models]);
+    await writeFile(file, text);
+    for (const action of ["--preview", "--apply"]) {
+      if (accepted) setup(file, input, action);
+      else assert.throws(() => setup(file, input, action), /cannot serve/, label);
+      if (!accepted) assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+}
+const withRoles = (changes, models = plan.models) => ({ ...plan, roles: { ...plan.roles, ...changes }, models });
+const seat = (settings) => ({ plugins: [target], agents: { [runner]: settings } });
+
+test("setup accepts only read-only reviewers or aliases as Arena cross-judges", async () => {
+  const runnerOnly = { [runner]: plan.models[runner] };
+  await assertRoleSetup("judges", [
+    [{ plugins: [target] }, withRoles({ "arena cross-judge pool": [runner] }, runnerOnly), false],
+    [{ plugins: [target] }, withRoles({ "arena cross-judge pool": ["general"] }, runnerOnly), false],
+    [{ plugins: [target] }, withRoles({ "arena cross-judge pool": [reader, "auto", "inherit-parent"] }), true],
+  ]);
+});
+
+test("setup refuses agents that OpenCode cannot launch as children", async () => {
+  const readerOnly = { [reader]: plan.models[reader] };
+  await assertRoleSetup("modes", [
+    [{ plugins: [target] }, withRoles({ "arena runners": ["build"] }), false],
+    [{ plugins: [target] }, withRoles({ "arena runners": ["title"] }), false],
+    [{ plugins: [target] }, withRoles({ "feature, refactoring": ["summary"] }), false],
+    [seat({ mode: "primary", model: "fixture/reader" }), withRoles({}, readerOnly), false],
+    [
+      { plugins: [target], agents: { custom: { model: "fixture/reader" } } },
+      withRoles({ "arena runners": ["custom"] }),
+      false,
+    ],
+    [seat({ mode: "primary", model: "fixture/reader" }), plan, true],
+    [seat({ model: "fixture/reader" }), withRoles({}, readerOnly), true],
+    [
+      { plugins: [target], agents: { custom: { mode: "all" } } },
+      withRoles({ "arena runners": ["custom", "general"] }),
+      true,
+    ],
+  ]);
+});
+
+test("setup refuses a one-step agent that cannot call tools", async () => {
+  await assertRoleSetup("steps", [
+    [seat({ steps: 1 }), plan, false],
+    [{ plugins: [target], agents: { general: { steps: 1 } } }, withRoles({ "swarm workers": ["general"] }), false],
+    [seat({ steps: 2 }), plan, true],
+  ]);
+});
+
+test("setup treats ?* and *? edit denials as blanket denials", async () => {
+  const deny = (resource) => seat({ permissions: [{ action: "edit", resource, effect: "deny" }] });
+  await assertRoleSetup("wildcards", [
+    [deny("?*"), plan, false],
+    [deny("*?"), plan, false],
+    [deny("*?*"), plan, false],
+    [deny("??"), plan, true],
+    [deny("*/*"), plan, true],
+  ]);
+});
+
+test("setup requires shell for Interrogate reviewers because Code Mode cannot run repository commands", async () => {
+  const deny = (...actions) =>
+    seat({ permissions: actions.map((action) => ({ action, resource: "*", effect: "deny" })) });
+  await assertRoleSetup("interrogate-shell", [
+    [deny("shell"), plan, false],
+    [deny("execute"), plan, true],
+  ]);
 });
 
 test("setup refuses a non-boolean bareAliases but still repairs legacy reviewers", async () => {
