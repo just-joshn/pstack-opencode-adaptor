@@ -61,6 +61,19 @@ const provider = createServer(async (request, response) => {
   requests.push(body);
   response.writeHead(200, { "Content-Type": "text/event-stream" });
   const last = body.messages.at(-1);
+  if (last.role === "user" && last.content.startsWith("Delegate the writer probe to ")) {
+    const agent = last.content.slice("Delegate the writer probe to ".length);
+    const skill = fileURLToPath(new URL("skills/poteto-mode/", pkg));
+    const args = JSON.stringify({
+      agent,
+      description: "Run the writer probe",
+      prompt: `Read ${join(skill, "worker.md")} before anything else.\nCheck the fixture for ${agent}.\n${join(skill, "SKILL.md")}`,
+    });
+    const call = { index: 0, id: "call_writer", type: "function", function: { name: "subagent", arguments: args } };
+    const choice = { index: 0, delta: { tool_calls: [call] }, finish_reason: "tool_calls" };
+    response.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
+    return;
+  }
   if (last.role === "user" && last.content === "Write the setup canary") {
     const args = JSON.stringify({ path: "canary.txt", content: "runner" });
     const call = { index: 0, id: "call_fixture", type: "function", function: { name: "write", arguments: args } };
@@ -2442,6 +2455,40 @@ test("native role seats inherit templates and keep their configured models", asy
     const [model, variant] = reference.split("#");
     const [providerID, ...modelID] = model.split("/");
     assert.deepEqual(agent.model, { providerID, id: modelID.join("/"), ...(variant ? { variant } : {}) }, id);
+  }
+});
+
+test("delegated writers receive pstack instructions once with or without a native system prompt", async () => {
+  const defaultWriter = "pstack/poteto-agent/feature";
+  const customWriter = "pstack/poteto-agent/bug-fix";
+  const system = "Use the native project's conventions.";
+  const model = roleModels[defaultWriter];
+  await fixture("writer-instructions", { package: target, options: { roleSeats: [defaultWriter, customWriter] } }, {
+    [customWriter]: { model, system },
+  });
+  const { api, session } = await location("writer-instructions");
+  const requirements = [
+    "Read the `poteto-mode` skill's `SKILL.md` in full before doing any work, including its inline Principles index.",
+    `Read ${fileURLToPath(new URL("docs/harness/opencode.md", pkg))} before applying pstack instructions.`,
+  ];
+  for (const agent of [defaultWriter, customWriter]) {
+    const { id } = await session("build", { model: { providerID: "fixture", id: "reader" }, title: "Writer probe" });
+    await api(`session/${id}/prompt`, { text: `Delegate the writer probe to ${agent}` });
+    await api(`experimental/session/${id}/wait`, {});
+    const children = await api(`session?parentID=${id}`);
+    assert.deepEqual(children.map((child) => child.agent), [agent]);
+    await api(`experimental/session/${children[0].id}/wait`, {});
+    const first = requests.find(({ model, messages }) =>
+      model === "vendor/reasoner-fast" && messages.some(({ role, content }) =>
+        role === "user" && content.includes(`Check the fixture for ${agent}.`),
+      ),
+    );
+    assert.ok(first, `No delegated writer request for ${agent}`);
+    const text = first.messages.map(({ content }) => content).join("\n");
+    for (const requirement of requirements) {
+      assert.equal(text.split(requirement).length - 1, 1, `${agent}: ${requirement}`);
+    }
+    assert.equal(text.split(system).length - 1, agent === customWriter ? 1 : 0, agent);
   }
 });
 
