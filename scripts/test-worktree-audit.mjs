@@ -55,12 +55,29 @@ function fixture(name = "wt") {
   return { dir, repo, wt, bin };
 }
 
-function stubOpencode(fx, reply = page(), transcripts = {}) {
+const PROJECT = "project_repo";
+
+function stubOpencode(
+  fx,
+  reply = page(),
+  transcripts = {},
+  location = {
+    directory: fx.repo,
+    project: { id: PROJECT, directory: fx.repo, canonical: fx.repo },
+  },
+) {
   const stub = `#!/usr/bin/env node
 const { appendFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(fx.dir, "calls.log"))}, JSON.stringify(args) + "\\n");
 const param = (k) => args.map((a) => a.startsWith(k + "=") ? a.slice(k.length + 1) : null).find((v) => v !== null);
+if (args.includes("location.get")) {
+  if (param("location[directory]") !== ${JSON.stringify(fx.repo)}) process.exit(1);
+  const location = ${JSON.stringify(location)};
+  if (location === "fail") process.exit(1);
+  process.stdout.write(JSON.stringify(location));
+  process.exit(0);
+}
 const transcripts = ${JSON.stringify(transcripts)};
 for (const [operation, key] of [["session.message.list", "messages"], ["session.inbox.list", "inbox"]]) {
   if (!args.includes(operation)) continue;
@@ -81,8 +98,11 @@ const pages = Array.isArray(reply) ? reply : [reply];
 const res = pages[Number(param("cursor") ?? 0)];
 if (res === "fail" || res === undefined) process.exit(1);
 const dir = param("directory");
-const out = dir === undefined || !Array.isArray(res.data) ? res
-  : { ...res, data: res.data.filter((s) => s.location?.directory === dir) };
+const project = param("project");
+const out = !Array.isArray(res.data) ? res : {
+  ...res, data: res.data.filter((s) =>
+    (dir === undefined || s.location?.directory === dir) && (project === undefined || s.projectID === project))
+};
 process.stdout.write(JSON.stringify(out));
 `;
   writeFileSync(join(fx.bin, "opencode"), stub, { mode: 0o755 });
@@ -100,14 +120,14 @@ function pages(...lists) {
 }
 
 function session(id, directory, time, extra = {}) {
-  return { id, title: "secret title", location: { directory }, time, ...extra };
+  return { id, projectID: PROJECT, title: "secret title", location: { directory }, time, ...extra };
 }
 
 const recent = () => ({ created: Date.now() - 60_000, updated: Date.now() - 60_000 });
 const old = () => ({ created: Date.now() - 40 * 86_400_000, updated: Date.now() - 30 * 86_400_000 });
 
-function auditRows(fx) {
-  const res = spawnSync("bash", [SCRIPT, "-b", "main", fx.repo], {
+function auditRows(fx, repo = fx.repo) {
+  const res = spawnSync("bash", [SCRIPT, "-b", "main", repo], {
     encoding: "utf8",
     env: {
       PATH: `${fx.bin}:/usr/bin:/bin`,
@@ -208,8 +228,8 @@ for (const [name, reply] of Object.entries({
   "the session query lacks a data array": {},
   "a later page fails": [{ data: [], cursor: { next: "1" } }, "fail"],
   "a cursor repeats": [{ data: [], cursor: { next: "0" } }],
-  "a session has no usable time": page({ id: "ses_x", location: { directory: "/x" }, time: {} }),
-  "a session has no directory": page({ id: "ses_x", time: recent() }),
+  "a session has no usable time": page(session("ses_x", "/x", {})),
+  "a session has no directory": page(session("ses_x", undefined, recent())),
 })) {
   test(`session evidence is unknown, never safe, when ${name}`, () => {
     const fx = fixture();
@@ -535,7 +555,7 @@ test("an old idle session elsewhere is not read once a newer match proves the re
     { ses_main: { messages: "fail" } },
   );
   assert.equal(audit(fx).BUCKET, "safe");
-  assert.equal(readFileSync(join(fx.dir, "calls.log"), "utf8").trim().split("\n").length, 1);
+  assert.doesNotMatch(readFileSync(join(fx.dir, "calls.log"), "utf8"), /sessionID=ses_main/);
 });
 
 test("a linked child session on a later page still marks the worktree recent", () => {
@@ -600,7 +620,7 @@ test("a busy session with a vanished alias leaves unmatched worktrees unverified
   assert.equal(audit(fx).BUCKET, "verify-unknown-chat");
 });
 
-test("the audit reads one unfiltered snapshot and never prints session titles", () => {
+test("the audit reads a project snapshot without a directory filter and never prints session titles", () => {
   const fx = fixture();
   stubOpencode(fx, page(session("ses_t", fx.wt, recent())));
   const res = spawnSync("bash", [SCRIPT, "-b", "main", fx.repo], {
@@ -612,8 +632,50 @@ test("the audit reads one unfiltered snapshot and never prints session titles", 
     .trim()
     .split("\n")
     .map((l) => JSON.parse(l));
-  assert.equal(calls.length, 1);
-  assert.ok(!calls[0].some((a) => a.startsWith("directory=")), calls[0].join(" "));
+  const lists = calls.filter((args) => args.includes("session.list"));
+  assert.equal(lists.length, 1);
+  assert.ok(lists[0].includes(`project=${PROJECT}`), lists[0].join(" "));
+  assert.ok(!lists[0].some((a) => a.startsWith("directory=")), lists[0].join(" "));
+});
+
+test("the audit excludes unrelated project histories but includes linked child sessions", () => {
+  const fx = fixture();
+  const sibling = join(fx.dir, "sibling");
+  const alias = join(fx.dir, "alias");
+  git(fx.repo, "worktree", "add", "-q", "--detach", sibling, "main");
+  symlinkSync(fx.wt, alias);
+  stubOpencode(
+    fx,
+    page(
+      session("ses_other", fx.dir, recent(), { projectID: "project_other" }),
+      session("ses_child", alias, recent(), { parentID: "ses_parent" }),
+    ),
+    { ses_other: { messages: [{ type: "user", text: `Review ${sibling}/a.txt` }] } },
+  );
+  const rows = Object.fromEntries(auditRows(fx, alias).map((r) => [r.WORKTREE, [r.SESSION, r.BUCKET]]));
+  assert.deepEqual(rows, {
+    [fx.wt]: ["ses_child<ses_parent", "verify-recent-chat"],
+    [sibling]: ["-", "safe"],
+  });
+  assert.doesNotMatch(readFileSync(join(fx.dir, "calls.log"), "utf8"), /sessionID=ses_other/);
+});
+
+test("an unresolved or synthetic project never falls back to other project histories", () => {
+  for (const resolve of ["fail", "missing", "different root"]) {
+    const fx = fixture();
+    const reply =
+      resolve === "fail"
+        ? "fail"
+        : resolve === "missing"
+          ? { directory: fx.repo }
+          : {
+              directory: fx.repo,
+              project: { id: "project_synthetic", directory: fx.repo, canonical: fx.dir },
+            };
+    stubOpencode(fx, page(), {}, reply);
+    assert.equal(audit(fx).BUCKET, "verify-unknown-chat", resolve);
+    assert.doesNotMatch(readFileSync(join(fx.dir, "calls.log"), "utf8"), /session\.list|sessionID=/);
+  }
 });
 
 test("a failed git status read is unknown and held, not clean", () => {
