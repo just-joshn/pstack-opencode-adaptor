@@ -49,8 +49,13 @@ function note(tree, found) {
 function mentions(text, tree) {
   return [tree.path, tree.real].some((path) => {
     const needle = JSON.stringify(path).slice(1, -1);
-    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1))
-      if (!/[\w.-]/.test(text[at + needle.length] ?? "")) return true;
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+      const end = at + needle.length;
+      const next = text[end] ?? "";
+      if (next === ".") {
+        if (/^(?:[\s"]|\\[nrt])/.test(text.slice(end + 1, end + 3))) return true;
+      } else if (!/[\w+-]/.test(next)) return true;
+    }
     return false;
   });
 }
