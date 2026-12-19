@@ -58,9 +58,12 @@ function allows({ layers, rules }, state) {
   return !effects.includes("deny")
 }
 
+// A character only deny rules are waiting for never helps. The other character leaves every
+// remaining rule in the same state and those deny rules no closer to matching.
 function characters({ rules }, state) {
   const chars = new Set([otherCharacter])
   for (const [i, indices] of state.entries()) {
+    if (rules[i].effect === "deny") continue
     for (const j of indices) {
       const token = rules[i].pattern[j]
       if (token && token !== "*" && token !== "?") chars.add(token)
