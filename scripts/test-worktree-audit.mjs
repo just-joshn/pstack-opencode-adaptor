@@ -296,6 +296,8 @@ test("a path mention counts for the checkout it names, not a sibling sharing its
     ["${beta}", ["beta"]],
     ["${beta}.\nThanks", ["beta"]],
     ['(see ${beta}), then "${beta}"', ["beta"]],
+    ["(it is ${beta}.) Thanks", ["beta"]],
+    ['"${beta}."', ["beta"]],
     ["${beta}+ui/src/foo.ts", ["beta+ui"]],
     ["${beta}+ui.", ["beta+ui"]],
   ]) {
@@ -333,6 +335,19 @@ test("a file URL attachment marks its worktree recent however the path is encode
         stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [entry(uri)] } });
         assert.equal(audit(fx).BUCKET, "verify-recent-chat", `${name} ${encoding} ${key} ${uri}`);
       }
+    }
+  }
+});
+
+test("a file URL that reaches the worktree through a symlink alias marks it recent", () => {
+  for (const [key, entry] of Object.entries(transcript)) {
+    for (const mention of [(alias) => join(alias, "pkg", "a.txt"), (alias) => `${alias}.`]) {
+      const fx = fixture();
+      const alias = join(fx.dir, "alias");
+      symlinkSync(fx.wt, alias);
+      const uri = pathToFileURL(mention(alias)).href;
+      stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [entry(uri)] } });
+      assert.equal(audit(fx).BUCKET, "verify-recent-chat", `${key} ${uri}`);
     }
   }
 });
