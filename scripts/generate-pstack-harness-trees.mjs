@@ -52,6 +52,7 @@ const HAND_WRITTEN = [
   "package-lock.json",
   "tsconfig.json",
   "src/index.ts",
+  "src/agent-files.mjs",
   "src/model-plan.ts",
   "src/seats.mjs",
   "src/setup.mjs",

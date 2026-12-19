@@ -11,13 +11,14 @@ import {
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { Config } from "@opencode/schema/config"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { ConfigModel } from "@opencode/schema/config/model"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { Schema } from "effect"
 import { applyEdits, modify, parseTree, getNodeValue } from "jsonc-parser"
+import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
 import { isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const budgets = { small: "medium", medium: "high", large: "xhigh" }
@@ -132,24 +133,59 @@ const wildcard = (pattern, value) =>
     process.platform === "win32" ? "i" : "",
   ).test(value)
 
-// A Markdown agent merges with the agents entry of the same ID, so its mode applies when the entry has none.
-function markdownMode(id, base) {
-  for (const root of [base, join(base, ".opencode")]) {
-    for (const folder of ["agents", "agent"]) {
-      const header = contents(join(root, folder, `${id}.md`), base).match(
-        /^---\r?\n([\s\S]*?)\r?\n---/,
-      )
-      const found = header?.[1].match(/^mode:\s*["']?(primary|subagent|all)["']?\s*$/m)
-      if (found) return found[1]
+const configFolders = [
+  join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode"),
+  "/etc/opencode",
+  "/Library/Application Support/opencode",
+  process.env.ProgramData && join(process.env.ProgramData, "opencode"),
+]
+const validAgent = Schema.is(Schema.toEncoded(ConfigAgent.Info))
+
+function localAgents(base, native, checks) {
+  const folder = resolve(base)
+  const root =
+    basename(folder) === ".opencode" || configFolders.includes(folder)
+      ? folder
+      : join(folder, ".opencode")
+  const found = new Map(Object.entries(native ?? {}))
+  const selected = new Set(checks.map(([, id]) => id).filter((id) => !aliases.includes(id)))
+  for (const { path, folder: kind } of agentFiles(root)) {
+    if (!path.endsWith(".md")) continue
+    let data
+    try {
+      data = frontmatter(readFileSync(path, "utf8")) ?? {}
+    } catch (error) {
+      throw new Error(`Could not read agent file ${path}: ${error.message}`)
     }
+    const id = agentID(root, path, data)
+    if (isReviewer(id))
+      throw new Error(`Native reviewer ${id} can outlive pstack. Remove or rename it in ${path}.`)
+    if (!selected.has(id)) continue
+    if (!validAgent(data)) throw new Error(`Invalid agent file: ${path}`)
+    const v2 = ["permissions", "request", "system", "disabled"].some((key) =>
+      Object.hasOwn(data, key),
+    )
+    if (
+      !v2 &&
+      ["permission", "tools", "disable", "maxSteps"].some((key) => Object.hasOwn(data, key))
+    )
+      throw new Error(`${id} cannot serve this role until you migrate ${path} to OpenCode V2.`)
+    const previous = found.get(id)
+    found.set(id, {
+      ...previous,
+      ...data,
+      mode: kind.startsWith("mode") ? "primary" : (data.mode ?? previous?.mode),
+      permissions: [...(previous?.permissions ?? []), ...(data.permissions ?? [])],
+    })
   }
+  return found
 }
 
-function mode(id, agent, base) {
+function mode(id, agent) {
   if (isReviewer(id)) return "subagent"
   if (agent?.mode) return agent.mode
   if (Object.hasOwn(builtins, id)) return builtins[id].mode
-  return agent && !id.startsWith("pstack/") ? (markdownMode(id, base) ?? "primary") : "subagent"
+  return agent && !id.startsWith("pstack/") ? "primary" : "subagent"
 }
 
 const blanket = (resource) =>
@@ -186,13 +222,13 @@ function toolPolicies(effective, action) {
   })
 }
 
-function checkRole(role, id, agent, effective, base) {
+function checkRole(role, id, agent, effective) {
   const permissions = effective.permissions ?? []
   const fail = (fix) => {
     throw new Error(`${id} cannot serve ${role}. ${fix}`)
   }
   if (agent?.disabled) fail("Enable it or choose another agent.")
-  if (mode(id, agent, base) === "primary") fail('Set its mode to "subagent" or "all".')
+  if (mode(id, agent) === "primary") fail('Set its mode to "subagent" or "all".')
   if (agent?.steps === 1) fail("Allow at least two steps so it can call tools.")
   if (role === "arena cross-judge pool") {
     if (aliases.includes(id)) return
@@ -313,11 +349,10 @@ function setup() {
     throw new Error("Invalid reviewer settings")
   set(["plugins", index], { package: target, options: updated })
   const { effective: planned } = config(text, base)
+  const local = localAgents(base, planned.agents, checks)
   for (const [role, id] of checks) {
-    const agent = isReviewer(id)
-      ? planned.plugins[index].options.readonlyAgents[id]
-      : planned.agents?.[id]
-    checkRole(role, id, aliases.includes(id) ? undefined : agent, planned, base)
+    const agent = isReviewer(id) ? planned.plugins[index].options.readonlyAgents[id] : local.get(id)
+    checkRole(role, id, aliases.includes(id) ? undefined : agent, planned)
   }
   if (action === "--preview") {
     console.log(mapping)

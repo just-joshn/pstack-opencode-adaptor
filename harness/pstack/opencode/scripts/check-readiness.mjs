@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
+import { agentFiles, agentID, frontmatter } from "../src/agent-files.mjs";
 
 const usage =
   "usage: check-readiness.mjs [--directory DIR] [--server URL] [--id pstack] [--timeout MS] [--interval MS]";
@@ -29,7 +30,6 @@ if (![timeout, interval].every((value) => Number.isSafeInteger(value) && value >
   fail(2, usage);
 
 const bin = process.env.OPENCODE_BIN || "opencode";
-const ignored = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__"]);
 const run = promisify(execFile);
 const args = ["--param", `location[directory]=${directory}`];
 if (options.server) args.push("--server", options.server);
@@ -66,8 +66,8 @@ if (options.id === "pstack") {
   const reviewer = (id) => /^pstack\/readonly(?:\/|$)/.test(id);
   for (const entry of await query("config.get")) {
     if (entry.type === "directory" && typeof entry.path === "string") {
-      for (const file of agentFiles(entry.path)) {
-        const id = await markdownID(entry.path, file);
+      for (const file of files(entry.path)) {
+        const id = markdownID(entry.path, file);
         if (reviewer(id))
           fail(
             1,
@@ -107,49 +107,20 @@ async function query(method) {
   }
 }
 
-function* agentFiles(root) {
-  function* walk(dir, deep, ancestors = []) {
-    try {
-      const real = realpathSync(dir);
-      if (ancestors.includes(real)) return;
-      for (const name of readdirSync(dir)) {
-        if (ignored.has(name)) continue;
-        const path = join(dir, name);
-        const stat = statSync(path, { throwIfNoEntry: false });
-        if (deep && stat?.isDirectory()) yield* walk(path, true, [...ancestors, real]);
-        else if (stat?.isFile() && /\.md$/i.test(name)) yield path;
-      }
-    } catch (error) {
-      if (error.code === "ENOENT" || error.code === "ENOTDIR") return;
-      fail(1, `could not verify native reviewers in ${dir}: ${error.code}`);
-    }
+function* files(root) {
+  try {
+    for (const { path } of agentFiles(root)) yield path;
+  } catch (error) {
+    fail(1, `could not verify native reviewers in ${error.path ?? root}: ${error.code}`);
   }
-  for (const name of ["agent", "agents"]) yield* walk(join(root, name), true);
-  for (const name of ["mode", "modes"]) yield* walk(join(root, name), false);
 }
 
-async function markdownID(root, file) {
+function markdownID(root, file) {
   try {
-    const name = (await frontmatter(readFileSync(file, "utf8")))?.name;
-    if (typeof name === "string") return name;
+    return agentID(root, file, frontmatter(readFileSync(file, "utf8")));
   } catch (error) {
     fail(1, `could not verify native reviewers in ${file}: ${error.code ?? "invalid frontmatter"}`);
   }
-  return relative(root, file).replaceAll("\\", "/").split("/").slice(1).join("/").replace(/\.md$/, "");
-}
-
-async function frontmatter(text) {
-  const content = text.replace(/^\uFEFF/, "");
-  if (!content.startsWith("---") || content[3] === "-") return;
-  const rest = content.slice(3);
-  const line = rest.search(/\r?\n|$/);
-  const language = rest.slice(0, line).trim().toLowerCase();
-  const end = rest.indexOf("\n---");
-  const header = rest.slice(line, end === -1 ? undefined : end);
-  if (language === "json") return JSON.parse(header);
-  if (!["", "yaml", "yml"].includes(language)) throw new Error();
-  const yaml = await import("yaml");
-  return yaml.parse(header, { merge: true });
 }
 
 function source(p) {
