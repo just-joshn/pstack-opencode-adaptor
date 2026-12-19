@@ -607,7 +607,7 @@ test("setup refuses cross-judges that cannot read the candidates", async () => {
     [judge(rule("*", "deny")), plan, false],
     [judge(rule("read", "deny")), plan, false],
     [globalRead("deny", "allow"), noAliases, false],
-    [globalRead("allow", "deny"), noAliases, true],
+    [globalRead("allow", "deny"), noAliases, false],
     [{ plugins: [target], policies: [{ action: "tool.use", resource: "read:*", effect: "deny" }] }, plan, false],
     [
       globalRead("deny", "allow"),
@@ -627,7 +627,7 @@ test("setup refuses cross-judges that OpenCode keeps out of every directory outs
     [{ plugins: [target], permissions: [outside("deny")] }, plan, false],
     [{ plugins: [target], policies: [policy("*")] }, plan, false],
     [judge([outside("allow")], { permissions: [outside("deny")] }), plan, false],
-    [judge([outside("deny")], { permissions: [outside("allow")] }), plan, true],
+    [judge([outside("deny")], { permissions: [outside("allow")] }), plan, false],
     [{ plugins: [target], permissions: [outside("deny", "/blocked/*")] }, plan, true],
     [{ plugins: [target], policies: [policy("/blocked/*")] }, plan, true],
   ]);
@@ -778,6 +778,95 @@ test("a reviewer moved onto the plugin keeps its ~ and $HOME path rules", async 
   await fixture("home-moved", plugin, reviewer);
   setup(join(scratch, "home-moved", "opencode.json"), {}, "--repair");
   assert.deepEqual(await effects("home-moved"), native);
+});
+
+test("a reviewer moved onto the plugin keeps the last word over global rules, as a native agent does", async () => {
+  const judge = "pstack/readonly/order";
+  const rule = (action, resource, effect) => ({ action, resource, effect });
+  const closed = join(scratch, "closed", "*");
+  const global = [
+    rule("read", "deny-me.txt", "allow"),
+    rule("read", "allow-me.txt", "ask"),
+    rule("read", "ask-me.txt", "allow"),
+    rule("read", "narrow/*", "allow"),
+    rule("read", "global-deny.txt", "deny"),
+    rule("read", "exception.txt", "deny"),
+    rule("external_directory", "*", "allow"),
+  ];
+  const reviewer = {
+    [judge]: {
+      mode: "subagent",
+      permissions: [
+        rule("read", "deny-me.txt", "deny"),
+        rule("read", "allow-me.txt", "allow"),
+        rule("read", "ask-me.txt", "ask"),
+        rule("read", "narrow/*", "deny"),
+        rule("read", "narrow/open/*", "allow"),
+        rule("read", "secret.env", "allow"),
+        rule("read", "session.txt", "allow"),
+        rule("read", "exception.txt", "allow"),
+        rule("external_directory", closed, "deny"),
+        ...["edit", "shell", "execute", "subagent", "skill"].map((action) => rule(action, "*", "allow")),
+      ],
+    },
+  };
+  const effects = async (name) => {
+    const { api, session } = await location(name);
+    const { id } = await session(judge, { permissions: [rule("read", "session.txt", "ask")] });
+    const result = {};
+    for (const [action, resource] of [
+      ["read", "deny-me.txt"],
+      ["read", "allow-me.txt"],
+      ["read", "ask-me.txt"],
+      ["read", "narrow/x.txt"],
+      ["read", "narrow/open/x.txt"],
+      ["read", "global-deny.txt"],
+      ["read", "secret.env"],
+      ["read", "session.txt"],
+      ["read", "exception.txt"],
+      ["external_directory", closed],
+      ["external_directory", join(scratch, "open", "*")],
+      ["edit", "x.txt"],
+      ["shell", "ls"],
+      ["execute", "*"],
+      ["subagent", "general"],
+      ["skill", "no-comments"],
+    ]) {
+      const label = `${action} ${resource.replace(scratch, "")}`;
+      result[label] = (await api(`session/${id}/permission`, { action, resources: [resource] })).effect;
+    }
+    return result;
+  };
+  const write = async (name) => {
+    await fixture(name, { package: target, options: { roleSeats: [judge] } }, reviewer);
+    const file = join(scratch, name, "opencode.json");
+    const config = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...config, permissions: global }));
+    return file;
+  };
+  await write("order-native");
+  const native = await effects("order-native");
+  assert.deepEqual(native, {
+    "read deny-me.txt": "deny",
+    "read allow-me.txt": "allow",
+    "read ask-me.txt": "ask",
+    "read narrow/x.txt": "deny",
+    "read narrow/open/x.txt": "allow",
+    "read global-deny.txt": "deny",
+    "read secret.env": "allow",
+    "read session.txt": "ask",
+    "read exception.txt": "allow",
+    "external_directory /closed/*": "deny",
+    "external_directory /open/*": "allow",
+    "edit x.txt": "deny",
+    "shell ls": "deny",
+    "execute *": "deny",
+    "subagent general": "deny",
+    "skill no-comments": "deny",
+  });
+  setup(await write("order-moved"), {}, "--repair");
+  // A configured deny is final, so a global deny still narrows a moved reviewer's allow.
+  assert.deepEqual(await effects("order-moved"), { ...native, "read exception.txt": "deny" });
 });
 
 test("setup refuses reviewer settings OpenCode cannot decode instead of moving them", async () => {
