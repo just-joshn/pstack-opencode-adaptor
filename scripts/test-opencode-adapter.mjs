@@ -647,7 +647,7 @@ test("setup refuses cross-judges that OpenCode keeps out of every directory outs
     ],
   ]);
   const file = join(scratch, "judge-outside", "opencode.json");
-  await writeFile(file, JSON.stringify({ plugins: [target], permissions: [outside("deny")] }));
+  await writeFile(file, JSON.stringify(judge([outside("deny")])));
   assert.throws(() => setup(file, plan, "--preview"), {
     stderr: /Choose an agent allowed to read and reach directories outside the project\./,
   });
@@ -667,6 +667,28 @@ test("setup refuses workers that cannot edit for roles that write code", async (
     ...cases,
     [{ plugins: [target] }, withRoles({ "judgment and prose": [reader, "explore", "auto"] }), true],
   ]);
+});
+
+test("setup refuses workers that cannot read pstack's instructions or reach worktrees outside the project", async () => {
+  const rule = (action, resource, effect) => ({ action, resource, effect });
+  const writersOnly = withRoles({ "swarm workers": ["auto"], "judgment and prose": ["auto"] });
+  await assertRoleSetup("worker-reach", [
+    [seat({ permissions: [rule("read", "*", "deny")] }), writersOnly, false],
+    [seat({ permissions: [rule("read", "*", "deny"), rule("read", "src/*", "allow")] }), writersOnly, false],
+    [seat({ permissions: [rule("external_directory", "*", "deny")] }), writersOnly, false],
+    [{ plugins: [target], permissions: [rule("external_directory", "/*", "deny")] }, writersOnly, false],
+    [
+      seat({ permissions: [rule("external_directory", "*", "deny"), rule("external_directory", "/work/*", "allow")] }),
+      writersOnly,
+      true,
+    ],
+  ]);
+  const file = join(scratch, "worker-reach", "opencode.json");
+  await writeFile(file, JSON.stringify(seat({ permissions: [rule("read", "*", "deny")] })));
+  assert.throws(() => setup(file, writersOnly, "--preview"), {
+    stderr:
+      /runner cannot serve feature, refactoring\. Choose an agent allowed to read, edit, and reach directories outside the project\./,
+  });
 });
 
 test("setup refuses writers that OpenCode denies through a V1 map or built-in defaults", async () => {
