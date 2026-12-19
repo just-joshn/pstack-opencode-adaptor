@@ -1926,6 +1926,27 @@ test("setup refuses a model that a Markdown definition of the same seat override
       "model: fixture/reader\nvariant: high\ntemperature: 0.2",
       "fixture/reader#high",
     ],
+    ["expanded model", `.opencode/agents/${runner}.md`, "model: {providerID: fixture, model: old}", "fixture/old"],
+    [
+      "expanded model and variant",
+      `.opencode/agents/${runner}.md`,
+      "model: {providerID: fixture, model: reader, variant: low}",
+      "fixture/reader#low",
+      "fixture/reader#high",
+    ],
+    [
+      "same expanded model and variant",
+      `.opencode/agents/${runner}.md`,
+      "model: {providerID: fixture, model: reader, variant: high}",
+      undefined,
+      "fixture/reader#high",
+    ],
+    [
+      "expanded model beside a variant",
+      `.opencode/agents/${runner}.md`,
+      "model: {providerID: fixture, model: reader}\nvariant: high",
+      undefined,
+    ],
   ]) {
     const dir = join(scratch, "markdown model", label);
     const file = join(dir, "opencode.json");
