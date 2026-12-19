@@ -1342,6 +1342,28 @@ test("setup writes through a symlinked config and keeps the file mode", async ()
   assert.ok(saved.plugins[0].options.roleSeats.includes(runner));
 });
 
+test("setup keeps a byte order mark that OpenCode accepts and rolls back to it", async () => {
+  const name = "byte-order-mark";
+  await fixture(name, { package: target, options: { roleSeats: [reader] } });
+  const file = join(scratch, name, "opencode.json");
+  const original = `﻿${await readFile(file, "utf8")}`;
+  await writeFile(file, original);
+  const rules = join(scratch, name, "rules");
+  await mkdir(rules);
+  await chmod(rules, 0o555);
+  assert.throws(() => setup(file, plan));
+  await chmod(rules, 0o755);
+  assert.equal(await readFile(file, "utf8"), original);
+  setup(file, {}, "--repair");
+  setup(file, plan, "--preview");
+  setup(file, plan);
+  const saved = await readFile(file, "utf8");
+  assert.ok(saved.startsWith("﻿{"));
+  assert.deepEqual(Object.keys(JSON.parse(saved.slice(1)).plugins[0].options.readonlyAgents), [reader]);
+  const { api } = await location(name);
+  assert.equal((await api("agent")).find(({ id }) => id === reader).model.id, "reader");
+});
+
 test("setup refuses a non-boolean bareAliases but still repairs legacy reviewers", async () => {
   const file = join(scratch, "invalid-aliases.json");
   const options = { bareAliases: "false", roleSeats: [reader] };
