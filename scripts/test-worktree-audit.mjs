@@ -564,6 +564,41 @@ test("the newest historical match can come from a later message page", () => {
   assert.doesNotMatch(readFileSync(join(fx.dir, "calls.log"), "utf8"), /sessionID=ses_older/);
 });
 
+test("a moved child still holds both worktrees visited through symlink locations", () => {
+  const fx = fixture();
+  const destination = join(fx.dir, "destination");
+  git(fx.repo, "worktree", "add", "-q", "--detach", destination, "main");
+  const from = join(fx.dir, "from-alias");
+  const to = join(fx.dir, "to-alias");
+  symlinkSync(fx.wt, from);
+  symlinkSync(destination, to);
+  mkdirSync(join(destination, "pkg"));
+  const time = recent();
+  stubOpencode(fx, page(session("ses_child", fx.repo, time, { parentID: "ses_parent" })), {
+    ses_child: {
+      messagePages: pages(
+        [{ type: "user", text: "Back at the main checkout" }],
+        [
+          {
+            id: "msg_move",
+            type: "location-switched",
+            time: { created: time.created },
+            projectID: PROJECT,
+            subpath: "../to-alias/pkg",
+            location: { directory: join(to, "pkg") },
+            previous: { projectID: PROJECT, subpath: "../from-alias", location: { directory: from } },
+          },
+        ],
+      ),
+    },
+  });
+  const rows = Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE, [r.SESSION, r.BUCKET]]));
+  assert.deepEqual(rows, {
+    [fx.wt]: ["ses_child<ses_parent", "verify-recent-chat"],
+    [destination]: ["ses_child<ses_parent", "verify-recent-chat"],
+  });
+});
+
 test("an unreadable historical page leaves the worktree unverified", () => {
   const fx = fixture();
   const [first] = pages([], []);
