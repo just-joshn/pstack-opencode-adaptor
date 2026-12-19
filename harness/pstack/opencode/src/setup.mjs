@@ -362,6 +362,14 @@ function setup() {
   }
   literal(current, (name) => ["agents", "agent", "mode", "instructions", "plugins"].includes(name))
   const plugins = current.plugins ?? []
+  const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  for (const plugin of Array.isArray(plugins) ? plugins.filter(record) : []) {
+    if (plugin.package !== target) continue
+    literal(plugin, (name) => name === "options")
+    if (!record(plugin.options)) continue
+    literal(plugin.options, (name) => ["roleSeats", "readonlyAgents"].includes(name))
+    if (record(plugin.options.readonlyAgents)) literal(plugin.options.readonlyAgents, () => true)
+  }
   Schema.decodeUnknownSync(ConfigPlugin.Plugins, strict)(plugins)
   const matches = plugins.flatMap((p, i) =>
     (typeof p === "string" ? p : p.package) === target ? [i] : [],
@@ -456,7 +464,6 @@ function setup() {
       throw new Error(`No enabled model for ${id}`)
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-  const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   // jsonc-parser's append edit puts the new item before comments on the old last item.
   const appendItems = (path, items) => {
     const array = findNodeAtLocation(parseTree(text), path)
