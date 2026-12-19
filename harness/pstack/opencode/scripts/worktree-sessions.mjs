@@ -62,7 +62,7 @@ function mentions(text, tree) {
 }
 
 // A file URL spells its path in whatever encoding the caller chose, so search
-// the decoded path. A URL that names no local path stays as written.
+// the decoded path as well as the text as written.
 function decodeFileURLs(text) {
   return text.replace(/file:[^\s"\\]+/gi, (url) => {
     try {
@@ -98,7 +98,7 @@ paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEa
 for (const { id, found } of elsewhere) {
   const scan = (_, text) => {
     const plain = decodeFileURLs(text);
-    trees.forEach((tree) => mentions(plain, tree) && note(tree, found));
+    trees.forEach((tree) => (mentions(text, tree) || mentions(plain, tree)) && note(tree, found));
   };
   paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
   paged("session.inbox.list", [`sessionID=${id}`], [], scan);
