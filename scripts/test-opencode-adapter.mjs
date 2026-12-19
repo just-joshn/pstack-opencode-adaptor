@@ -385,6 +385,53 @@ test("repair validates env substitutions like OpenCode but keeps the raw placeho
   assert.equal(await readFile(file, "utf8"), text);
 });
 
+test("setup resolves file substitutions like OpenCode but keeps the raw placeholders", async () => {
+  const dir = join(scratch, "file variables");
+  const home = join(scratch, "file home");
+  await mkdir(join(dir, "keys"), { recursive: true });
+  await mkdir(join(home, ".keys"), { recursive: true });
+  const secret = 'probe-"secret\\value';
+  await writeFile(join(dir, "model.txt"), "fixture/reader\n");
+  await writeFile(join(dir, "keys/mode"), "  subagent\n");
+  await writeFile(join(home, ".keys/secret"), `${secret}\n`);
+  const file = join(dir, "opencode.json");
+  const config = (model) =>
+    JSON.stringify(
+      {
+        providers: { fixture: { settings: { apiKey: "{file:~/.keys/secret}" } } },
+        plugins: [target],
+        agents: { [reader]: { mode: "{file:keys/mode}", model } },
+      },
+      null,
+      2,
+    );
+  const env = { HOME: home };
+  const text = config("{file:model.txt}");
+  await writeFile(file, text);
+  setup(file, plan, "--preview", env);
+  assert.equal(await readFile(file, "utf8"), text);
+  setup(file, {}, "--repair", env);
+  const saved = await readFile(file, "utf8");
+  assert.ok(!saved.includes("probe-") && !saved.includes("fixture/reader"));
+  const repaired = JSON.parse(saved);
+  assert.deepEqual(repaired.agents, {});
+  assert.deepEqual(repaired.plugins[0].options.readonlyAgents[reader], {
+    mode: "{file:keys/mode}",
+    model: "{file:model.txt}",
+  });
+
+  for (const model of ["{file:keys/missing}", "{file:~/.keys/secret}"]) {
+    const invalid = config(model);
+    await writeFile(file, invalid);
+    assert.throws(
+      () => setup(file, {}, "--repair", env),
+      ({ stderr }) => /Invalid OpenCode configuration/.test(stderr) && !stderr.includes("probe-"),
+      model,
+    );
+    assert.equal(await readFile(file, "utf8"), invalid);
+  }
+});
+
 test("repair follows OpenCode's ordered plugin controls for the pstack ID", async () => {
   const file = join(scratch, "controls.json");
   for (const [plugins, enabled] of [
