@@ -266,7 +266,9 @@ function localAgents(base, config, checks) {
     try {
       data = frontmatter(readFileSync(path, "utf8")) ?? {}
     } catch (error) {
-      throw new Error(`Could not read agent file ${path}: ${error.message}`)
+      throw new Error(
+        `Could not read agent file ${path}. Fix its frontmatter or move the file out of the agent folders. ${error.message}`,
+      )
     }
     const id = agentID(root, path, data)
     if (isReviewer(id))
