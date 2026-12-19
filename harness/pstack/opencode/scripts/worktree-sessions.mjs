@@ -1,16 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { isAbsolute, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 
 const paths = new Map();
 function physical(directory) {
   if (!paths.has(directory)) {
+    let real;
     try {
-      paths.set(directory, realpathSync.native(directory));
+      real = realpathSync.native(directory);
     } catch (error) {
       if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
-      paths.set(directory, directory);
+      const parent = dirname(directory);
+      real = parent === directory ? directory : join(physical(parent), basename(directory));
     }
+    paths.set(directory, real);
   }
   return paths.get(directory);
 }
@@ -20,7 +23,7 @@ const under = (directory, root) => directory === root || directory.startsWith(ro
 
 function record({ id, parentID, location, time }) {
   const dir = location?.directory;
-  const busy = time?.busy != null && time.idle == null;
+  const busy = time?.busy != null && !(time.idle > time.busy);
   const updated = Math.max(time?.updated ?? -1, time?.busy ?? -1);
   if (!isAbsolute(dir) || !Number.isFinite(updated) || updated < 0 || !id || /\s/.test(id + (parentID ?? "")))
     throw new Error("Incomplete session");
