@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const poteto = new URL("../harness/pstack/opencode/skills/poteto-mode/", import.meta.url);
 const SCRIPT = fileURLToPath(new URL("scripts/worktree-audit.sh", poteto));
@@ -307,6 +307,50 @@ test("a path mention counts for the checkout it names, not a sibling sharing its
       Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE.slice(fx.dir.length + 1), r.BUCKET])),
       { beta: "safe", "beta+ui": "safe", ...Object.fromEntries(named.map((n) => [n, "verify-recent-chat"])) },
       mention,
+    );
+  }
+});
+
+const escapeAll = (path, hex) =>
+  `file://${[...Buffer.from(path)].map((b) => (b === 0x2f ? "/" : `%${hex(b.toString(16).padStart(2, "0"))}`)).join("")}`;
+const encoders = {
+  node: (path) => pathToFileURL(path).href,
+  upper: (path) => escapeAll(path, (h) => h.toUpperCase()),
+  lower: (path) => escapeAll(path, (h) => h),
+};
+const attached = (uri) => ({ mime: "text/plain", name: "a.txt", source: { type: "uri", uri } });
+const transcript = {
+  messages: (uri) => ({ text: "Review", files: [attached(uri)] }),
+  inbox: (uri) => ({ type: "user", payload: { text: "Review", files: [attached(uri)] }, delivery: "steer" }),
+};
+
+test("a file URL attachment marks its worktree recent however the path is encoded", () => {
+  for (const name of ["wt 1", "ünï", "h#sh", "pc%20t", "pl+us", "back\\slash"]) {
+    const fx = fixture(name);
+    for (const [encoding, encode] of Object.entries(encoders)) {
+      for (const [key, entry] of Object.entries(transcript)) {
+        const uri = encode(join(fx.wt, "a.txt"));
+        stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [entry(uri)] } });
+        assert.equal(audit(fx).BUCKET, "verify-recent-chat", `${name} ${encoding} ${key} ${uri}`);
+      }
+    }
+  }
+});
+
+test("a file URL counts for the checkout it names, not a sibling sharing its prefix", () => {
+  for (const [mention, named] of [
+    [(beta) => `${encoders.lower(`${beta}+ui`)}/src/foo.ts`, ["beta+ui"]],
+    [(beta) => `${encoders.node(`${beta}+ui`)}/src/foo.ts`, ["beta+ui"]],
+    [(beta) => `${encoders.upper(beta)}.\nThanks`, ["beta"]],
+  ]) {
+    const fx = fixture("beta");
+    git(fx.repo, "worktree", "add", "-q", "--detach", `${fx.wt}+ui`, "main");
+    const text = { type: "user", payload: { text: `Please review ${mention(fx.wt)}` } };
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { inbox: [text] } });
+    assert.deepEqual(
+      Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE.slice(fx.dir.length + 1), r.BUCKET])),
+      { beta: "safe", "beta+ui": "safe", ...Object.fromEntries(named.map((n) => [n, "verify-recent-chat"])) },
+      mention(fx.wt),
     );
   }
 });
