@@ -9,7 +9,7 @@
 
 ### Changed
 
-- Setup checks the supplied config and local Markdown agents for primary-only agents, one-step limits and blanket permission denials. Code workers and Arena runners need edit access. Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` with read access to the candidates for Arena cross-judges.
+- Setup checks the supplied config and local Markdown agents for primary-only agents, one-step limits and blanket permission denials. Every role needs to read and to reach an absolute path outside the project. Code workers and Arena runners also need edit access. Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` for Arena cross-judges.
 - `/pstack:sharpen` keeps the upstream four steps, checks project context before rewriting a request and leaves unconfirmed requirements open.
 - The cleanup playbook removes a `wip:N` or `untracked:N` worktree with `--force` only after you approve it and the reviewed file list is unchanged.
 - The plugin depends on `@opencode/plugin` and `@opencode/schema` at `latest`, as the [plugin guide](https://opencode.ai/docs/build/plugins/#parts) shows, so a new install or update resolves the current SDK. `effect` stays at the exact version those packages use.
@@ -21,13 +21,15 @@
 - Setup preserves `{env:...}` and `{file:...}` references, respects plugin enablement order, and catches blanket permission denials such as `?*` and `*?`. Invalid `bareAliases` values leave bare commands off and produce a warning.
 - The worktree audit checks paginated session results, prioritizes running turns, and follows symlink paths after a subdirectory rename. Missing evidence prompts verification before cleanup.
 - Setup checks that permissions and `tool.use` policies leave a common resource available. It matches local `plugin.use` policies by absolute path and merges Markdown settings by agent ID, including frontmatter `name` overrides.
-- Setup refuses a reviewer ID written as a substitution. It accepts an unset `{env:...}` value, writes through a symlinked config and keeps the file mode.
+- Setup accepts an unset `{env:...}` value, writes through a symlinked config and keeps the file mode.
 - The worktree audit checks messages and queued prompts for paths in other checkouts, including siblings in the same audit.
 - Statechart reports errors thrown by custom views on Node 26.
 - A reviewer whose model is an unset `{env:...}` value no longer stops the plugin from loading after setup moves it. The plugin skips reviewer settings that do not decode, as OpenCode skips such a native agent. Setup still refuses settings that are invalid for another reason, and refuses a role whose only model is an unset placeholder.
 - A reviewer moved to `options.readonlyAgents` keeps its `~` and `$HOME` path rules. Setup expands those prefixes in `read`, `edit` and `external_directory` rules before it checks a role, as OpenCode does.
 - Setup resolves `{env:...}` and `{file:...}` in agent IDs, so role checks apply to an agent named through a substitution. It also reads and rewrites a config that starts with a byte order mark.
-- The worktree audit marks a clean idle worktree with a closed PR `safe`, as upstream does. It also matches a worktree path written as a `file:` URL in a message or queued prompt, whatever the percent-encoding.
+- The worktree audit marks a clean idle worktree with a closed PR `safe`, as upstream does. It also matches a worktree path written as a `file:` URL in a message or queued prompt, whatever the percent-encoding, including a URL that reaches the worktree through a symlink. A path followed by closing punctuation still counts.
+- A reviewer moved to `options.readonlyAgents` keeps its own `permissions` as the last word over global rules, as a native agent does. A global `deny` still beats a reviewer `allow`.
+- Setup refuses an `{env:...}` or `{file:...}` key on a path it edits: the top-level `agents`, `agent`, `mode`, `instructions` and `plugins` keys, the pstack entry's `options`, `roleSeats` and `readonlyAgents`, and an agent ID it moves or gives a model. It also refuses a model that a local Markdown agent file for the same seat overrides.
 
 ## [4.1.0] - 2026-12-17
 
