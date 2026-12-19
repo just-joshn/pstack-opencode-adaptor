@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { json } from "node:stream/consumers";
 import { after, before, test } from "node:test";
@@ -756,6 +756,58 @@ test("setup follows last-match order when a later rule revokes a shell exception
     [rules(rule("*", "deny"), rule("git status", "allow"), rule("git status *", "deny")), plan, false],
     [rules(rule("*", "deny"), rule("git *", "allow"), rule("git ?", "deny")), plan, true],
     [rules(rule("?", "deny"), rule("??*", "deny")), plan, false],
+  ]);
+});
+
+test("setup expands a leading ~ or $HOME in path rules the way OpenCode does before it matches", async () => {
+  const rule = (resource, effect, action = "edit") => ({ action, resource, effect });
+  const helper = (permissions, extra = {}) => ({
+    plugins: [target],
+    agents: { helper: { mode: "subagent", permissions } },
+    ...extra,
+  });
+  const bugFix = withRoles({ "bug-fix": ["helper"] });
+  const home = homedir();
+  await assertRoleSetup("home-paths", [
+    [helper([rule("*", "deny"), rule("~/candidate.txt", "allow"), rule("$HOME/candidate.txt", "deny")]), bugFix, false],
+    [
+      helper([rule("*", "deny"), rule(`${home}/candidate.txt`, "allow"), rule("$HOME/candidate.txt", "deny")]),
+      bugFix,
+      false,
+    ],
+    [
+      helper([rule("*", "deny"), rule("~/candidate.txt", "allow"), rule("~", "deny"), rule("$HOME/*", "deny")]),
+      bugFix,
+      false,
+    ],
+    [helper([rule("*", "deny"), rule("~/candidate.txt", "allow")]), bugFix, true],
+    [
+      helper([rule("*", "deny"), rule("~/candidate.txt", "allow"), rule("$HOME/candidate.txt", "deny", "*")]),
+      bugFix,
+      true,
+    ],
+    [
+      helper([rule("*", "deny"), rule("~x/candidate.txt", "allow"), rule("$HOME/x/candidate.txt", "deny")]),
+      bugFix,
+      true,
+    ],
+    [
+      helper([rule("$HOME/candidate.txt", "deny")], {
+        permissions: [rule("*", "deny"), rule("~/candidate.txt", "allow")],
+      }),
+      bugFix,
+      false,
+    ],
+    [
+      {
+        plugins: [target],
+        agent: {
+          helper: { mode: "subagent", permission: { edit: { "*": "deny", "~/c": "allow", "$HOME/c": "deny" } } },
+        },
+      },
+      bugFix,
+      false,
+    ],
   ]);
 });
 
