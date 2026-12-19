@@ -165,7 +165,7 @@ export default Plugin.define({
         const settings = isReadOnly(id) ? reviewers[id] : undefined
         if (settings?.disabled) continue
         editor.update(id, (agent) => {
-          agent.mode = "subagent"
+          agent.mode = settings?.mode === "all" ? "all" : "subagent"
           agent.description = settings?.description ?? profile.description
           agent.system = settings?.system ?? profile.system
           if (profile.permissions) agent.permissions.push(...profile.permissions)
