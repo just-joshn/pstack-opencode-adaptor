@@ -262,7 +262,6 @@ function localAgents(base, config, checks) {
   }
   for (const [id, data] of Object.entries(config.agents ?? {})) found.set(id, data)
   for (const { path, folder: kind } of agentFiles(root)) {
-    if (!path.endsWith(".md")) continue
     let data
     try {
       data = frontmatter(readFileSync(path, "utf8")) ?? {}
