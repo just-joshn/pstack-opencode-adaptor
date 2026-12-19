@@ -55,7 +55,7 @@ function mentions(text, tree) {
       const next = text[end] ?? "";
       // A dot belongs to the name only when more of a path follows it.
       if (next === ".") {
-        if (!/^(?:[\w+.\/-]|\\\\)/.test(text.slice(end + 1, end + 3))) return true;
+        if (!/^(?:[\w+./-]|\\\\)/.test(text.slice(end + 1, end + 3))) return true;
       } else if (!/[\w+-]/.test(next)) return true;
     }
     return false;
