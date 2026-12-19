@@ -21,17 +21,6 @@ import { applyEdits, modify, parseTree, getNodeValue } from "jsonc-parser"
 import { isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const budgets = { small: "medium", medium: "high", large: "xhigh" }
-const roles = [
-  "feature, refactoring",
-  "bug-fix",
-  "perf-issue",
-  "hillclimb",
-  "judgment and prose",
-  "arena runners",
-  "arena cross-judge pool",
-  "swarm workers",
-  "interrogate reviewers",
-]
 const planSchema = Schema.Struct({
   budget: Schema.Literals(Object.keys(budgets)),
   roles: Schema.Record(Schema.String, Schema.Array(Schema.String)),
@@ -122,9 +111,17 @@ const builtins = {
   compaction: { mode: "primary" },
 }
 const needs = {
+  "feature, refactoring": ["edit"],
+  "bug-fix": ["edit"],
+  "perf-issue": ["edit"],
+  hillclimb: ["edit"],
+  "judgment and prose": ["read"],
   "arena runners": ["edit"],
+  "arena cross-judge pool": ["read"],
+  "swarm workers": ["read"],
   "interrogate reviewers": ["edit", "shell"],
 }
+const roles = Object.keys(needs)
 
 const wildcard = (pattern, value) =>
   new RegExp(
@@ -197,16 +194,21 @@ function checkRole(role, id, agent, effective, base) {
   if (agent?.disabled) fail("Enable it or choose another agent.")
   if (mode(id, agent, base) === "primary") fail('Set its mode to "subagent" or "all".')
   if (agent?.steps === 1) fail("Allow at least two steps so it can call tools.")
-  if (role === "arena cross-judge pool" && !isReviewer(id) && !aliases.includes(id))
-    fail("Choose a pstack/readonly seat.")
-  if (!needs[role]) return
+  if (role === "arena cross-judge pool") {
+    if (aliases.includes(id)) return
+    if (!isReviewer(id)) fail("Choose a pstack/readonly seat.")
+  }
   const defaults = Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
-  const rules = [...defaults, ...permissions, ...(agent?.permissions ?? [])]
+  const local = agent?.permissions ?? []
+  // OpenCode applies global rules after plugin transforms and before native agent settings.
+  const rules = isReviewer(id)
+    ? [...local, ...permissions]
+    : [...defaults, ...permissions, ...local]
   const denied = (action) =>
+    (isReviewer(id) && action !== "read") ||
     closed(rules.filter((rule) => wildcard(rule.action, action))) ||
     closed(toolPolicies(effective, action))
-  if (isReviewer(id) || needs[role].some(denied))
-    fail(`Choose an agent allowed to ${needs[role].join(" and ")}.`)
+  if (needs[role].some(denied)) fail(`Choose an agent allowed to ${needs[role].join(" and ")}.`)
 }
 
 function setup() {
