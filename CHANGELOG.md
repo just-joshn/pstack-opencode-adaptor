@@ -12,6 +12,7 @@
 - Setup checks the supplied config and local Markdown agents for primary-only agents, one-step limits and blanket permission denials. Code workers and Arena runners need edit access. Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` with read access to the candidates for Arena cross-judges.
 - `/pstack:sharpen` keeps the upstream four steps, checks project context before rewriting a request and leaves unconfirmed requirements open.
 - The cleanup playbook removes a `wip:N` or `untracked:N` worktree with `--force` only after you approve it and the reviewed file list is unchanged.
+- `pstack/readonly` and its seats can read outside the project, so an Arena judge can read candidates in another worktree or a temp folder. Edits, shell, Code Mode and delegation stay denied, `.env` reads still ask, and an `external_directory` deny in your rules still applies. Setup refuses a judge that your rules keep out of every outside directory.
 
 ### Fixed
 
@@ -22,6 +23,10 @@
 - Setup refuses a reviewer ID written as a substitution. It accepts an unset `{env:...}` value, writes through a symlinked config and keeps the file mode.
 - The worktree audit checks messages and queued prompts for paths in other checkouts, including siblings in the same audit.
 - Statechart reports errors thrown by custom views on Node 26.
+- A reviewer whose model is an unset `{env:...}` value no longer stops the plugin from loading after setup moves it. The plugin skips reviewer settings that do not decode, as OpenCode skips such a native agent. Setup still refuses settings that are invalid for another reason, and refuses a role whose only model is an unset placeholder.
+- A reviewer moved to `options.readonlyAgents` keeps its `~` and `$HOME` path rules. Setup expands those prefixes in `read`, `edit` and `external_directory` rules before it checks a role, as OpenCode does.
+- Setup resolves `{env:...}` and `{file:...}` in agent IDs, so role checks apply to an agent named through a substitution. It also reads and rewrites a config that starts with a byte order mark.
+- The worktree audit marks a clean idle worktree with a closed PR `safe`, as upstream does. It also matches a worktree path written as a `file:` URL in a message or queued prompt, whatever the percent-encoding.
 
 ## [4.1.0] - 2026-12-17
 
