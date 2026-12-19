@@ -197,6 +197,7 @@ const validEffect = Schema.is(permissionEffect)
 const positiveSteps = Schema.Int.check(Schema.isGreaterThan(0))
 const validLegacyAgent = Schema.is(
   Schema.Struct({
+    model: Schema.optional(Schema.String),
     mode: Schema.optional(Schema.Literals(["primary", "subagent", "all"])),
     disable: Schema.optional(Schema.Boolean),
     steps: Schema.optional(positiveSteps),
@@ -213,6 +214,11 @@ const validLegacyAgent = Schema.is(
     ),
   }),
 )
+
+const validModel = Schema.is(ConfigModel.Short)
+// A file with a field outside these, and none of the V2 markers, is a V1 file.
+const agentFields = new Set([...Object.keys(ConfigAgent.Info.fields), "name", "variant"])
+const v2Markers = ["permissions", "request", "system", "disabled"]
 
 function legacyToolEntries(tools) {
   return Object.entries(tools ?? {}).flatMap(([tool, enabled]) =>
@@ -250,6 +256,26 @@ function reference(model, variant) {
   return joined ? `${model}#${variant}` : model
 }
 
+// OpenCode translates a V1 agent: permission entries override tools, and maxSteps becomes steps.
+function legacyAgent(data) {
+  if (!validLegacyAgent(data)) return
+  const entries = new Map(
+    legacyToolEntries(data.tools).map(([tool, effect]) => [
+      tool === "write" || tool === "patch" ? "edit" : tool,
+      effect,
+    ]),
+  )
+  for (const [tool, rule] of legacyPermissionEntries(data.permission)) entries.set(tool, rule)
+  const steps = data.steps ?? data.maxSteps
+  return {
+    ...(data.mode && { mode: data.mode }),
+    ...(data.disable !== undefined && { disabled: data.disable }),
+    ...(steps && { steps }),
+    ...(validModel(data.model) && { model: reference(data.model, data.variant) }),
+    permissions: legacyRules(entries),
+  }
+}
+
 function localAgents(base, config, checks) {
   const folder = resolve(base)
   const root =
@@ -260,20 +286,8 @@ function localAgents(base, config, checks) {
   const selected = new Set(checks.map(([, id]) => id).filter((id) => !aliases.includes(id)))
   for (const kind of ["agent", "mode"]) {
     for (const [id, data] of Object.entries(config[kind] ?? {})) {
-      if (!selected.has(id) || !validLegacyAgent(data)) continue
-      const entries = new Map(
-        legacyToolEntries(data.tools).map(([tool, effect]) => [
-          tool === "write" || tool === "patch" ? "edit" : tool,
-          effect,
-        ]),
-      )
-      for (const [tool, rule] of legacyPermissionEntries(data.permission)) entries.set(tool, rule)
-      found.set(id, {
-        mode: kind === "mode" ? "primary" : data.mode,
-        disabled: data.disable,
-        steps: data.steps ?? data.maxSteps,
-        permissions: legacyRules(entries),
-      })
+      const agent = selected.has(id) && legacyAgent(data)
+      if (agent) found.set(id, kind === "mode" ? { ...agent, mode: "primary" } : agent)
     }
   }
   for (const [id, data] of Object.entries(config.agents ?? {}))
@@ -291,22 +305,23 @@ function localAgents(base, config, checks) {
     if (isReviewer(id))
       throw new Error(`Native reviewer ${id} can outlive pstack. Remove or rename it in ${path}.`)
     if (!selected.has(id)) continue
-    if (!validAgent(data)) throw new Error(`Invalid agent file: ${path}`)
-    const v2 = ["permissions", "request", "system", "disabled"].some((key) =>
-      Object.hasOwn(data, key),
-    )
-    if (
-      !v2 &&
-      ["permission", "tools", "disable", "maxSteps"].some((key) => Object.hasOwn(data, key))
-    )
-      throw new Error(`${id} cannot serve this role until you migrate ${path} to OpenCode V2.`)
+    const v1 =
+      !v2Markers.some((key) => Object.hasOwn(data, key)) &&
+      Object.keys(data).some((key) => !agentFields.has(key))
+    const fields = v1
+      ? legacyAgent(data)
+      : validAgent(data) && {
+          ...data,
+          ...(data.model && { model: reference(data.model, data.variant) }),
+        }
+    if (!fields) throw new Error(`Invalid agent file: ${path}`)
     const previous = found.get(id)
     found.set(id, {
       ...previous,
-      ...data,
-      ...(data.model && { model: reference(data.model, data.variant), modelFile: path }),
-      mode: kind.startsWith("mode") ? "primary" : (data.mode ?? previous?.mode),
-      permissions: [...(previous?.permissions ?? []), ...(data.permissions ?? [])],
+      ...fields,
+      ...(fields.model && { modelFile: path }),
+      mode: kind.startsWith("mode") ? "primary" : (fields.mode ?? previous?.mode),
+      permissions: [...(previous?.permissions ?? []), ...(fields.permissions ?? [])],
     })
   }
   return found
