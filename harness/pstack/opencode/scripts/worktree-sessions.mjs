@@ -128,18 +128,25 @@ function resolvesInto(path, tree) {
 }
 
 function evidence({ data }) {
-  const attachments = [];
+  const exactPaths = [];
   const messages = data.map(({ files, payload, ...message }) => {
     const { files: pending, ...prompt } = payload ?? {};
     for (const { source } of files ?? pending ?? []) {
       if (source?.type !== "uri") continue;
       try {
-        attachments.push(fileURLToPath(source.uri));
+        exactPaths.push(fileURLToPath(source.uri));
       } catch {}
+    }
+    if (message.type === "location-switched") {
+      const { location, previous, ...rest } = message;
+      for (const dir of [location?.directory, previous?.location?.directory]) {
+        if (typeof dir === "string" && isAbsolute(dir)) exactPaths.push(dir);
+      }
+      return { ...rest, payload: prompt };
     }
     return { ...message, payload: prompt };
   });
-  return { attachments, text: JSON.stringify(messages) };
+  return { exactPaths, text: JSON.stringify(messages) };
 }
 
 function api(operation, params) {
@@ -167,14 +174,14 @@ function paged(operation, fixed, first, each) {
 
 function scanSession({ id, found }, candidates, historical = false) {
   const scan = (page) => {
-    const { attachments, text } = evidence(page);
+    const { exactPaths, text } = evidence(page);
     const { plain, paths } = decodeFileURLs(text);
     for (const tree of candidates) {
       if (
         mentions(text, tree) ||
         mentions(plain, tree) ||
         paths.some((path) => resolvesInto(path, tree)) ||
-        attachments.some((path) => resolvesInto(path, tree))
+        exactPaths.some((path) => resolvesInto(path, tree))
       ) {
         note(tree, found);
         if (historical) candidates.delete(tree);
