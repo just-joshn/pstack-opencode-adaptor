@@ -48,7 +48,9 @@ function note(tree, found) {
     tree.last = found;
 }
 
-const pathStart = /(?<=(?:^|[\s"'`([{<>=:;,!?*“‘]|(?<!\\)(?:\\\\)*\\[bfnrt])(?:file:\/\/)?)/iy;
+const tokenStart = /(?:^|[\s"'`([{<>=:;,!?*“‘|]|(?<!\\)(?:\\\\)*\\[bfnrt])/;
+const pathStart = new RegExp(`(?<=${tokenStart.source}(?:file://)?)`, "iy");
+const fileURL = new RegExp(String.raw`(?<=${tokenStart.source})file:[^\s"\\|]+`, "gi");
 function mentions(text, tree) {
   return [tree.path, tree.real].some((path) => {
     const needle = JSON.stringify(path).slice(1, -1);
@@ -100,7 +102,7 @@ function namedAt(text, at, path) {
 // the decoded path as well as the text as written.
 function decodeFileURLs(text) {
   const paths = [];
-  const plain = text.replace(/file:[^\s"\\]+/gi, (url) => {
+  const plain = text.replace(fileURL, (url) => {
     try {
       const path = fileURLToPath(url);
       const stem = path.replace(/[^\p{L}\p{N}_/]+$/u, "");
