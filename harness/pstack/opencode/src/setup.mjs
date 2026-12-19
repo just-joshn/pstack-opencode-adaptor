@@ -48,14 +48,16 @@ function contents(path, base) {
 }
 
 function expanded(data, base) {
-  return JSON.parse(JSON.stringify(data), (_, value) => {
+  return JSON.parse(JSON.stringify(data), function (_, value) {
     if (typeof value !== "string") return value
     const env = value.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
-    // OpenCode replaces an unset variable with an empty string and still loads the config.
-    if (!env && value) return undefined
+    // OpenCode replaces an unset variable with an empty string, drops the invalid setting and keeps array items.
+    if (!env && value && !Array.isArray(this)) return undefined
     return env.replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
   })
 }
+
+const statement = Schema.is(Schema.toEncoded(ConfigPolicy.Info))
 
 function config(text, base) {
   const errors = []
@@ -73,12 +75,20 @@ function config(text, base) {
   checkKeys(tree)
   const raw = getNodeValue(tree)
   const effective = expanded(raw, base)
+  // OpenCode flattens V1 skill paths and drops invalid policy statements with a warning.
+  const { skills } = effective
+  if (skills?.constructor === Object) {
+    const { paths = [], urls = [] } = skills
+    if (Array.isArray(paths) && Array.isArray(urls)) effective.skills = [...paths, ...urls]
+  }
+  for (const layer of [effective, effective.experimental]) {
+    if (Array.isArray(layer?.policies))
+      layer.policies = Schema.decodeUnknownSync(Schema.Array(ConfigPolicy.Info))(
+        layer.policies.filter(statement),
+      )
+  }
   if (!Schema.is(Schema.toEncoded(Config.Info))(effective))
     throw new Error("Invalid OpenCode configuration")
-  for (const layer of [effective, effective.experimental]) {
-    if (layer?.policies)
-      layer.policies = Schema.decodeUnknownSync(Schema.Array(ConfigPolicy.Info))(layer.policies)
-  }
   return { raw, effective }
 }
 
@@ -415,7 +425,24 @@ function setup() {
   const updated = { ...options, roleSeats: [...registered], readonlyAgents: reviewers }
   if (Schema.decodeUnknownExit(agents, strict)(expanded(reviewers, base))._tag === "Failure")
     throw new Error("Invalid reviewer settings")
-  set(["plugins", index], { package: target, options: updated })
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  // Edit only the changed nodes so JSONC comments on unchanged settings survive.
+  const merge = (path, before, after) => {
+    if (same(before, after)) return
+    if (record(before) && record(after)) {
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
+        merge([...path, key], before[key], after[key])
+    } else if (
+      Array.isArray(before) &&
+      Array.isArray(after) &&
+      same(before, after.slice(0, before.length))
+    ) {
+      for (const item of after.slice(before.length)) set([...path, -1], item)
+    } else set(path, after)
+  }
+  if (typeof entry === "string") set(["plugins", index], { package: target, options: updated })
+  else merge(["plugins", index, "options"], entry.options, updated)
   const { effective: planned } = config(text, base)
   const local = localAgents(base, planned, checks)
   for (const [role, id] of checks) {
