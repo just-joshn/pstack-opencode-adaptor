@@ -86,8 +86,31 @@ function search(start, expand, found, action) {
   return false
 }
 
+const run = (side, tokens) => tokens.reduce((state, char) => advance(side, state, char), side.start)
+
+// Filling each rule's `*` with one other character or with nothing, and its `?` with one other
+// character, often yields a witness long before the exhaustive search would reach one.
+function candidates(...sides) {
+  const result = [[otherCharacter], ["/", otherCharacter]]
+  for (const { layers, rules } of sides) {
+    for (const { pattern, layer } of rules) {
+      const prefix = layers[layer].prefix ?? ""
+      const tokens = (pattern.startsWith(prefix) ? pattern.slice(prefix.length) : pattern).split("")
+      result.push(tokens.map((token) => (token === "*" || token === "?" ? otherCharacter : token)))
+      result.push(
+        tokens
+          .filter((token) => token !== "*")
+          .map((token) => (token === "?" ? otherCharacter : token)),
+      )
+    }
+  }
+  return result
+}
+
 export function allowsNonemptyResource(layers, action) {
   const side = compile(layers)
+  if (candidates(side).some((tokens) => tokens.length && allows(side, run(side, tokens))))
+    return true
   const expand = (state) => [...characters(side, state)].map((char) => advance(side, state, char))
   return search(side.start, expand, (state) => allows(side, state), action)
 }
@@ -105,12 +128,25 @@ function segment(current, char) {
   return char === "." ? "." : "name"
 }
 
+function canonical(tokens) {
+  let current = "start"
+  for (const char of tokens) if ((current = segment(current, char)) === undefined) return false
+  return current === "name"
+}
+
 // OpenCode checks a file outside the project as `<directory>/*` against `external_directory`,
 // then as `<directory>/<name>` against `read`, so both must pass along one directory.
 export function allowsExternalFile(directoryLayers, fileLayers) {
   const action = "external_directory and read"
   const directory = compile(directoryLayers)
   const file = compile(fileLayers)
+  for (const candidate of candidates(directory, file)) {
+    const tokens = candidate.at(-1) === "/" ? [...candidate, otherCharacter] : candidate
+    const slash = tokens.lastIndexOf("/")
+    if (slash < 0 || !canonical(tokens)) continue
+    const boundary = [...tokens.slice(0, slash + 1), "*"]
+    if (allows(directory, run(directory, boundary)) && allows(file, run(file, tokens))) return true
+  }
   const expandName = ({ state, segment: current }) =>
     [...characters(file, state)]
       .filter((char) => char !== "/")
