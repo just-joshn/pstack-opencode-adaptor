@@ -740,6 +740,45 @@ test("setup refuses a one-step agent that cannot call tools", async () => {
   ]);
 });
 
+test("setup checks an agent whose ID comes from a substituted key, with the last key winning", async () => {
+  const dir = join(scratch, "substituted agents");
+  await mkdir(dir);
+  await writeFile(join(dir, "id"), "helper\n");
+  const file = join(dir, "opencode.json");
+  const input = withRoles({ "bug-fix": ["helper"] });
+  const denied = [{ action: "edit", resource: "*", effect: "deny" }];
+  for (const [key, env] of [
+    ["{file:id}", {}],
+    ["{env:PSTACK_PROBE_ID}", { PSTACK_PROBE_ID: "helper" }],
+  ]) {
+    for (const settings of [
+      { mode: "primary" },
+      { mode: "subagent", steps: 1 },
+      { mode: "subagent", permissions: denied },
+    ]) {
+      const text = JSON.stringify({ plugins: [target], agents: { [key]: settings } });
+      await writeFile(file, text);
+      assert.throws(
+        () => setup(file, input, "--apply", env),
+        ({ stderr }) => stderr.includes("helper cannot serve bug-fix"),
+        JSON.stringify({ key, settings }),
+      );
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+  const usable = { "{file:id}": { mode: "subagent" } };
+  const primary = { helper: { mode: "primary" } };
+  await writeFile(file, JSON.stringify({ plugins: [target], agents: { ...usable, ...primary } }));
+  assert.throws(
+    () => setup(file, input, "--apply"),
+    ({ stderr }) => stderr.includes("helper cannot serve bug-fix"),
+  );
+  await writeFile(file, JSON.stringify({ plugins: [target], agents: { ...primary, ...usable } }));
+  setup(file, input, "--apply");
+  const { agents } = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual({ helper: agents.helper, "{file:id}": agents["{file:id}"] }, { ...primary, ...usable });
+});
+
 test("setup treats ?* and *? edit denials as blanket denials", async () => {
   const deny = (resource) => seat({ permissions: [{ action: "edit", resource, effect: "deny" }] });
   await assertRoleSetup("wildcards", [
