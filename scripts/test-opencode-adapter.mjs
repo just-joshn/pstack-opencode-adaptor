@@ -585,6 +585,83 @@ test("setup requires shell for Interrogate reviewers because Code Mode cannot ru
   ]);
 });
 
+test("setup follows last-match order when a later rule revokes a shell exception", async () => {
+  const rule = (resource, effect) => ({ action: "shell", resource, effect });
+  const rules = (...permissions) => seat({ permissions });
+  await assertRoleSetup("revoked-exception", [
+    [rules(rule("*", "deny"), rule("git *", "allow"), rule("git *", "deny")), plan, false],
+    [rules(rule("*", "deny"), rule("git status *", "allow"), rule("git *", "deny")), plan, false],
+    [rules(rule("*", "deny"), rule("git *", "allow"), rule("git push *", "deny")), plan, true],
+    [rules(rule("*", "deny"), rule("git *", "deny"), rule("git *", "allow")), plan, true],
+  ]);
+});
+
+test("setup respects tool.use policies that block every shell command or edit", async () => {
+  const policy = (resource, effect = "deny") => ({ action: "tool.use", resource, effect });
+  const policies = (...list) => ({ plugins: [target], policies: list });
+  await assertRoleSetup("tool-policy", [
+    [policies(policy("shell:*")), plan, false],
+    [policies(policy("*")), plan, false],
+    [policies(policy("edit:*")), plan, false],
+    [{ plugins: [target], experimental: { policies: [policy("shell:*")] } }, plan, false],
+    [policies(policy("shell:*"), policy("shell:git status *", "allow")), plan, true],
+    [policies(policy("shell:git push *"), policy("webfetch:*")), plan, true],
+  ]);
+});
+
+test("setup and repair refuse a plugin.use policy that keeps pstack from loading", async () => {
+  const file = join(scratch, "plugin-policy.json");
+  const policy = (resource, effect = "deny") => ({ action: "plugin.use", resource, effect });
+  for (const [policies, enabled] of [
+    [[policy("*")], false],
+    [[policy("pstack")], false],
+    [[policy(target)], false],
+    [[policy("*"), policy("other", "allow")], false],
+    [[policy("*"), policy("pstack", "allow")], true],
+    [[policy("other")], true],
+  ]) {
+    const text = JSON.stringify({ plugins: [target], policies });
+    for (const [input, action] of [
+      [plan, "--preview"],
+      [plan, "--apply"],
+      [{}, "--repair"],
+    ]) {
+      await writeFile(file, text);
+      if (enabled) setup(file, input, action);
+      else {
+        assert.throws(() => setup(file, input, action), /policy/, JSON.stringify(policies));
+        assert.equal(await readFile(file, "utf8"), text);
+      }
+    }
+  }
+});
+
+test("repair refuses a legacy reviewer whose ID comes from a substitution", async () => {
+  const dir = join(scratch, "substituted key");
+  await mkdir(dir);
+  await writeFile(join(dir, "name.txt"), `${reader}\n`);
+  const file = join(dir, "opencode.json");
+  const agent = { mode: "subagent", model: "fixture/reader" };
+  for (const [key, env] of [
+    ["{file:name.txt}", {}],
+    ["{env:PSTACK_PROBE_ID}", { PSTACK_PROBE_ID: reader }],
+    ["pstack/{env:PSTACK_PROBE_KIND}/probe", { PSTACK_PROBE_KIND: "readonly" }],
+  ]) {
+    const text = JSON.stringify({ plugins: [target], agents: { [key]: agent } });
+    await writeFile(file, text);
+    assert.throws(
+      () => setup(file, {}, "--repair", env),
+      ({ stderr }) => /literal/.test(stderr),
+      key,
+    );
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+  const text = JSON.stringify({ plugins: [target], agents: { "{env:PSTACK_PROBE_ID}": agent } });
+  await writeFile(file, text);
+  setup(file, {}, "--repair", { PSTACK_PROBE_ID: "custom" });
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, { "{env:PSTACK_PROBE_ID}": agent });
+});
+
 test("setup refuses a non-boolean bareAliases but still repairs legacy reviewers", async () => {
   const file = join(scratch, "invalid-aliases.json");
   const options = { bareAliases: "false", roleSeats: [reader] };
