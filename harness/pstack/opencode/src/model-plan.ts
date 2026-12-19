@@ -14,7 +14,9 @@ const knownEfforts = ["none", "minimal", ...levels, "max"]
 const rank = (effort: unknown) => knownEfforts.findIndex((level) => effort === level)
 
 const compatibleResponses = "@opencode/ai/providers/openai-compatible/responses"
+const deepseek = "@opencode/ai/providers/deepseek"
 type Fields = Record<string, unknown>
+type EffortEvidence = { known: number; uncertain: boolean }
 
 function record(value: unknown): Fields | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Fields) : undefined
@@ -35,77 +37,133 @@ function merge(base: Fields = {}, overlay: Fields = {}): Fields {
   }
 }
 
-// undefined leaves the generated effort intact. -1 is a raw override we cannot rank.
-function nestedBodyRank(value: unknown, field: string, ...independent: string[]) {
-  if (value === undefined) return undefined
+function nestedEffort(
+  generated: number,
+  value: unknown,
+  field: string,
+  ...independent: string[]
+): EffortEvidence {
+  if (value === undefined) return { known: generated, uncertain: false }
   const fields = record(value)
-  if (!fields || Object.keys(fields).some((key) => key !== field && !independent.includes(key)))
-    return -1
-  return Object.hasOwn(fields, field) ? rank(fields[field]) : undefined
+  if (!fields) return { known: -1, uncertain: true }
+  const overrides = Object.hasOwn(fields, field)
+  const known = overrides ? rank(fields[field]) : generated
+  return {
+    known,
+    uncertain:
+      (overrides && known < 0) ||
+      Object.keys(fields).some((key) => key !== field && !independent.includes(key)),
+  }
 }
 
-function effortRank(model: Model, variant?: Model["variants"][number], efforts?: Seat["efforts"]) {
+function deepSeekRank(effort: unknown) {
+  if (effort === "minimal") return rank("low")
+  if (effort === "medium" || effort === "xhigh") return rank("high")
+  return rank(effort === "ultra" ? "max" : effort)
+}
+
+function effortEvidence(model: Model, variant?: Model["variants"][number]): EffortEvidence {
   const body = merge(model.body, variant?.body)
   const settings = merge(model.settings, variant?.settings)
-  let effort: unknown
   switch (model.package) {
+    case deepseek:
+    case "@opencode/ai/providers/alibaba/chat":
+    case "@opencode/ai/providers/cerebras":
+    case "@opencode/ai/providers/fireworks":
+    case "@opencode/ai/providers/mistral":
+    case "@opencode/ai/providers/moonshot/chat":
     case "@opencode/ai/providers/openai-compatible":
-    case "@opencode/ai/providers/openai/chat": {
-      if (Object.hasOwn(body, "thinking") || Object.hasOwn(body, "reasoning")) return -1
-      if (Object.hasOwn(body, "reasoning_effort")) return rank(body.reasoning_effort)
-      effort = settings.reasoningEffort
-      break
+    case "@opencode/ai/providers/openai/chat":
+    case "@opencode/ai/providers/togetherai":
+    case "@opencode/ai/providers/zai/chat": {
+      const raw = Object.hasOwn(body, "reasoning_effort")
+      const effort = raw ? body.reasoning_effort : settings.reasoningEffort
+      let known = rank(effort)
+      let uncertainThinking = Object.hasOwn(body, "thinking")
+      if (model.package === deepseek) {
+        const thinking = record(body.thinking)
+        const type = thinking?.type
+        const toggle =
+          thinking &&
+          Object.keys(thinking).length === 1 &&
+          (type === "enabled" || type === "disabled")
+        uncertainThinking = uncertainThinking && !toggle
+        known = deepSeekRank(effort)
+        if (toggle && type === "disabled") known = rank("none")
+        if (toggle && type === "enabled" && effort === "none") {
+          known = -1
+          uncertainThinking = true
+        }
+      }
+      if (model.package === "@opencode/ai/providers/alibaba/chat") {
+        uncertainThinking ||=
+          Object.hasOwn(body, "thinking_budget") || settings.thinkingBudget !== undefined
+      }
+      return {
+        known,
+        uncertain: uncertainThinking || Object.hasOwn(body, "reasoning") || (raw && known < 0),
+      }
     }
     case "@opencode/ai/providers/openai":
     case "@opencode/ai/providers/openai/responses":
     case compatibleResponses: {
-      if (Object.hasOwn(body, "thinking") || Object.hasOwn(body, "reasoning_effort")) return -1
       const native = model.package !== compatibleResponses
-      const raw = native
-        ? nestedBodyRank(body.reasoning, "effort", "summary", "mode", "context")
-        : nestedBodyRank(body.reasoning, "effort", "summary")
-      if (raw !== undefined) return raw
-      if (native && record(settings.experimental)?.persistentReasoning !== undefined) return -1
-      effort = settings.reasoningEffort
-      break
+      const persistent = native && record(settings.experimental)?.persistentReasoning !== undefined
+      const generated = persistent ? -1 : rank(settings.reasoningEffort)
+      const { known, uncertain } = native
+        ? nestedEffort(generated, body.reasoning, "effort", "summary", "mode", "context")
+        : nestedEffort(generated, body.reasoning, "effort", "summary")
+      return {
+        known,
+        uncertain:
+          uncertain ||
+          persistent ||
+          Object.hasOwn(body, "thinking") ||
+          Object.hasOwn(body, "reasoning_effort"),
+      }
     }
     case "@opencode/ai/providers/anthropic":
     case "@opencode/ai/providers/anthropic-compatible": {
       const outputConfig = record(settings.output_config ?? settings.outputConfig)
       const thinking = record(settings.thinking)
-      effort = settings.effort ?? outputConfig?.effort
-      let type = thinking?.type
-      if (body.thinking !== undefined) {
-        const rawThinking = record(body.thinking)
-        if (
-          !rawThinking ||
-          Object.keys(rawThinking).some(
-            (key) => !["type", "display", "block_binding"].includes(key),
-          )
-        )
-          return -1
-        type = merge(thinking, rawThinking).type
-        if (type !== undefined && type !== "adaptive" && type !== "disabled") return -1
-      }
-      if (effort == null && type === "disabled") effort = "none"
-      const raw = nestedBodyRank(body.output_config, "effort", "format")
-      if (raw !== undefined) return raw
-      break
+      const rawThinking = record(body.thinking)
+      const type =
+        body.thinking === undefined
+          ? thinking?.type
+          : rawThinking && merge(thinking, rawThinking).type
+      const uncertainThinking =
+        thinking?.type === "enabled" ||
+        (body.thinking !== undefined &&
+          (!rawThinking ||
+            Object.keys(rawThinking).some(
+              (key) => !["type", "display", "block_binding"].includes(key),
+            ) ||
+            (type !== undefined && type !== "adaptive" && type !== "disabled")))
+      const effort =
+        settings.effort ?? outputConfig?.effort ?? (type === "disabled" ? "none" : undefined)
+      const { known, uncertain } = nestedEffort(
+        rank(effort),
+        body.output_config,
+        "effort",
+        "format",
+      )
+      return { known, uncertain: uncertain || uncertainThinking }
     }
     case "@opencode/ai/providers/google": {
       const generation = record(body.generationConfig)
-      if (body.generationConfig !== undefined && !generation) return -1
-      const raw = nestedBodyRank(generation?.thinkingConfig, "thinkingLevel", "includeThoughts")
-      if (raw !== undefined) return raw
-      effort = record(settings.thinkingConfig)?.thinkingLevel
-      break
+      if (body.generationConfig !== undefined && !generation) return { known: -1, uncertain: true }
+      const thinking = record(settings.thinkingConfig)
+      const { known, uncertain } = nestedEffort(
+        rank(thinking?.thinkingLevel),
+        generation?.thinkingConfig,
+        "thinkingLevel",
+        "includeThoughts",
+      )
+      return { known, uncertain: uncertain || typeof thinking?.thinkingBudget === "number" }
     }
     default:
-      if (Object.keys(body).length) return -1
+      return { known: -1, uncertain: Object.keys(body).length > 0 }
   }
-  const known = rank(effort)
-  if (known >= 0) return known
-  return variant && efforts && Object.hasOwn(efforts, variant.id) ? rank(efforts[variant.id]) : -1
 }
 
 function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
@@ -124,7 +182,7 @@ function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
     return { model: ref, issue: "The variant is unavailable for this model." }
   }
   if (!target) {
-    if (effortRank(model, variant, efforts) > rank("xhigh")) {
+    if (effortEvidence(model, variant).known > rank("xhigh")) {
       return { model: ref, issue: "Choose an effort at or below xhigh." }
     }
     return { model: ref }
@@ -132,19 +190,24 @@ function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
 
   const ranked = model.variants
     .filter(({ id }) => id !== "default")
-    .map((variant) => ({
-      id: variant.id,
-      effort: effortRank(model, variant, efforts),
-    }))
-  if (selectedVariant && ranked.find(({ id }) => id === selectedVariant)?.effort === -1) {
+    .map((variant) => {
+      const { known, uncertain } = effortEvidence(model, variant)
+      const effort =
+        known < 0 && !uncertain && efforts && Object.hasOwn(efforts, variant.id)
+          ? rank(efforts[variant.id])
+          : known
+      return { id: variant.id, effort, uncertain }
+    })
+  const ceiling = rank(target)
+  const selected = ranked.find(({ id }) => id === selectedVariant)
+  if (selected && selected.effort <= ceiling && (selected.uncertain || selected.effort < 0)) {
     return {
       model: ref,
       issue: "Confirm the selected variant's effort before changing its budget.",
     }
   }
-  const ceiling = rank(target)
   const eligible = ranked
-    .filter(({ effort }) => effort >= 0 && effort <= ceiling)
+    .filter(({ effort, uncertain }) => !uncertain && effort >= 0 && effort <= ceiling)
     .sort((a, b) => b.effort - a.effort)
   const highest = eligible[0]
   if (!highest)
