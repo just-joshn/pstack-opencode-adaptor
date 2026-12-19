@@ -136,6 +136,18 @@ const AUTOMATE_ME = "skills/automate-me/SKILL.md";
 const AUTHORING_GUIDE = "docs/guide/09-make-it-yours.md";
 const SOURCE_REPLACEMENTS = [
   {
+    path: "README.md",
+    count: 1,
+    find: "works extremely well with cursor's `/loop` command. you can make cursor work for many hours without sacrificing rigor.",
+    replace: `uses [OpenCode automation](./${OVERNIGHT_WAKES}) to wake an unattended run until its verification condition passes.`,
+  },
+  {
+    path: "README.md",
+    count: 1,
+    find: "`/create-skill` is a cursor built-in. cursor also ships a built-in `/autopilot` that watches a pr. inside `poteto-mode`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md) instead.",
+    replace: `use [native skill authoring](./${ADAPTER}#author-a-skill) to create a skill. inside \`poteto-mode\`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md).`,
+  },
+  {
     path: "skills/poteto-mode/playbooks/autonomous-run.md",
     count: 1,
     find: "Pick the wake mechanism using Cursor's `/loop` command (a built-in, not a pstack skill). An event to watch (CI, a merge, a ref advancing) gets a watcher subagent that wakes you on the event, with a long time-based heartbeat as fallback. No event gets a fixed-interval heartbeat sized to when the result is worth re-checking.",
@@ -158,6 +170,24 @@ const SOURCE_REPLACEMENTS = [
     count: 1,
     find: "Start nothing new, and cancel any nested subagents.",
     replace: `Start nothing new, and cancel any nested subagents. If the run has [OpenCode wakes](../../../${OVERNIGHT_WAKES}), pause them and record their IDs in the resume note.`,
+  },
+  {
+    path: "skills/poteto-mode/playbooks/bug-fix.md",
+    count: 1,
+    find: "Drive a long or stubborn hunt with Cursor's `/loop` command.",
+    replace: `Drive a long or stubborn hunt with [OpenCode wakes](../../../${OVERNIGHT_WAKES}).`,
+  },
+  {
+    path: "skills/poteto-mode/playbooks/shipping.md",
+    count: 1,
+    find: "under `/loop` until it reports `COMPLETE` at the ceiling.",
+    replace: `with [OpenCode wakes](../../../${OVERNIGHT_WAKES}) until it reports \`COMPLETE\` at the ceiling.`,
+  },
+  {
+    path: "skills/poteto-mode/playbooks/visual-parity.md",
+    count: 1,
+    find: "`/loop` per component until the diff is zero.",
+    replace: `Repeat per component until the diff is zero. For an unattended run, use [OpenCode wakes](../../../${OVERNIGHT_WAKES}).`,
   },
   {
     path: "docs/guide/07-overnight.md",
@@ -208,6 +238,12 @@ const SOURCE_REPLACEMENTS = [
     count: 1,
     find: "`/loop` needs a check that can pass or fail, not a duration.",
     replace: "OpenCode wakes need a check that can pass or fail, not a duration.",
+  },
+  {
+    path: "skills/poteto-help/SKILL.md",
+    count: 1,
+    find: "`/loop` and `/create-skill` are Cursor built-ins.",
+    replace: `Use [OpenCode wakes](../../${OVERNIGHT_WAKES}) for unattended runs and [native skill authoring](../../${ADAPTER}#author-a-skill) to create or revise skills.`,
   },
   {
     path: "skills/poteto-help/references/prompting.md",

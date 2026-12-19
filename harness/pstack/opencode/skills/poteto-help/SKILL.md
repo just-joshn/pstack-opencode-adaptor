@@ -118,7 +118,7 @@ Close calls:
 Not in pstack:
 
 - `/deslop`, `control-cli`, and `control-ui` ship in the `cursor-team-kit` plugin.
-- `/loop` and `/create-skill` are Cursor built-ins.
+- Use [OpenCode wakes](../../docs/harness/opencode.md#overnight-wakes) for unattended runs and [native skill authoring](../../docs/harness/opencode.md#author-a-skill) to create or revise skills.
 - pstack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
 
 ## Playbooks and principles
