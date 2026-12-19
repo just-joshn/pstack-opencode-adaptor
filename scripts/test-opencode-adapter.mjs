@@ -1924,6 +1924,23 @@ test("setup refuses a model that a Markdown definition of the same seat override
   }
 });
 
+test("setup reads a registered seat's model and disablement from its Markdown file", async () => {
+  const dir = join(scratch, "markdown seat model");
+  const file = join(dir, "opencode.json");
+  const text = JSON.stringify({ plugins: [{ package: target, options: { roleSeats: [runner, reader] } }] });
+  const input = { ...plan, models: { [reader]: plan.models[reader] } };
+  await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+  for (const [fields, accepted] of [
+    ["model: fixture/reader#high", true],
+    ["model: fixture/reader\ndisabled: true", false],
+  ]) {
+    await writeFile(join(dir, ".opencode/agents/w.md"), `---\nname: ${runner}\nmode: subagent\n${fields}\n---\nWork.`);
+    await writeFile(file, text);
+    if (accepted) setup(file, input);
+    else assert.throws(() => setup(file, input), new RegExp(`No enabled model for ${runner}`), fields);
+  }
+});
+
 test("setup refuses a local Markdown reviewer that would survive plugin disablement", async () => {
   const dir = join(scratch, "native reviewer");
   const file = join(dir, "opencode.json");
