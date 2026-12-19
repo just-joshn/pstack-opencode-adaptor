@@ -72,7 +72,7 @@ fi
 now=$(date +%s)
 sessions=()
 if [ "${#wts[@]}" -gt 1 ]; then
-	while IFS= read -r row; do sessions+=("$row"); done < <(node "$helper" "${wts[@]:1}" 2>/dev/null)
+	while IFS= read -r row; do sessions+=("$row"); done < <(node "$helper" "${wts[@]}" 2>/dev/null)
 fi
 
 echo "# base: $base"

@@ -20,7 +20,8 @@ function physical(directory) {
   return paths.get(directory);
 }
 
-const trees = process.argv.slice(2).map((path) => ({ path, real: physical(path) }));
+const main = physical(process.argv[2]);
+const trees = process.argv.slice(3).map((path) => ({ path, real: physical(path) }));
 const under = (directory, root) => directory === root || directory.startsWith(root + sep);
 const recent = [];
 const historical = [];
@@ -133,17 +134,21 @@ function evidence({ data }) {
   return { attachments, text: JSON.stringify(messages) };
 }
 
+function api(operation, params) {
+  return JSON.parse(
+    execFileSync("opencode", [...args, operation, ...params.flatMap((param) => ["--param", param])], {
+      encoding: "utf8",
+      timeout: 15000,
+      maxBuffer: 1 << 30,
+    }),
+  );
+}
+
 function paged(operation, fixed, first, each) {
   const seen = new Set();
   let next;
   do {
-    const params = [...fixed, ...(next ? [`cursor=${next}`] : first)].flatMap((param) => ["--param", param]);
-    const text = execFileSync("opencode", [...args, operation, ...params], {
-      encoding: "utf8",
-      timeout: 15000,
-      maxBuffer: 1 << 30,
-    });
-    const page = JSON.parse(text);
+    const page = api(operation, [...fixed, ...(next ? [`cursor=${next}`] : first)]);
     next = page.cursor?.next;
     if (next != null && (typeof next !== "string" || !next || seen.has(next) || seen.size >= 499))
       throw new Error(`Incomplete ${operation}`);
@@ -175,7 +180,22 @@ function scanSession({ id, found }, candidates, historical = false) {
 
 const server = process.env.PSTACK_OPENCODE_SERVER;
 const args = [...(server ? ["--server", server] : []), "api"];
-paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEach(record));
+const { directory, project } = api("location.get", [`location[directory]=${main}`]);
+if (
+  typeof project?.id !== "string" ||
+  !project.id ||
+  !isAbsolute(directory) ||
+  !isAbsolute(project.canonical) ||
+  physical(directory) !== main ||
+  physical(project.canonical) !== main
+)
+  throw new Error("Could not resolve the main worktree's OpenCode project");
+paged("session.list", [], ["limit=200", "order=desc", `project=${project.id}`], (page) =>
+  page.data.forEach((session) => {
+    if (session.projectID !== project.id) throw new Error("Session is outside the OpenCode project");
+    record(session);
+  }),
+);
 for (const session of recent) scanSession(session, new Set(trees));
 if (!unlocatedBusy) {
   historical.sort((a, b) => b.found.updated - a.found.updated);
