@@ -270,6 +270,27 @@ test("a session elsewhere that names only a sibling path leaves the worktree alo
   assert.equal(r.BUCKET, "safe");
 });
 
+test("a path mention counts for the checkout it names, not a sibling sharing its prefix", () => {
+  for (const [mention, named] of [
+    ["${beta}.", ["beta"]],
+    ["${beta}", ["beta"]],
+    ["${beta}.\nThanks", ["beta"]],
+    ['(see ${beta}), then "${beta}"', ["beta"]],
+    ["${beta}+ui/src/foo.ts", ["beta+ui"]],
+    ["${beta}+ui.", ["beta+ui"]],
+  ]) {
+    const fx = fixture("beta");
+    git(fx.repo, "worktree", "add", "-q", "--detach", `${fx.wt}+ui`, "main");
+    const text = { type: "user", payload: { text: `Please review ${mention.replaceAll("${beta}", fx.wt)}` } };
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { inbox: [text] } });
+    assert.deepEqual(
+      Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE.slice(fx.dir.length + 1), r.BUCKET])),
+      { beta: "safe", "beta+ui": "safe", ...Object.fromEntries(named.map((n) => [n, "verify-recent-chat"])) },
+      mention,
+    );
+  }
+});
+
 test("unreadable messages from a recent session elsewhere leave the worktree unverified", () => {
   const fx = fixture();
   stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: "fail" } });
