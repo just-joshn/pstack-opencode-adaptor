@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -51,15 +51,40 @@ function mentions(text, tree) {
   return [tree.path, tree.real].some((path) => {
     const needle = JSON.stringify(path).slice(1, -1);
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
-      const end = at + needle.length;
-      const next = text[end] ?? "";
-      // A dot belongs to the name only when more of a path follows it.
-      if (next === ".") {
-        if (!/^(?:[\w+./-]|\\\\)/.test(text.slice(end + 1, end + 3))) return true;
-      } else if (!/[\w+-]/.test(next)) return true;
+      if (namedAt(text, at, path)) return true;
     }
     return false;
   });
+}
+
+const longer = new Map();
+function extensions(path) {
+  if (!longer.has(path)) {
+    let names = [];
+    try {
+      names = readdirSync(dirname(path));
+    } catch {}
+    const name = basename(path);
+    const found = names.filter((other) => other.length > name.length && other.startsWith(name));
+    longer.set(
+      path,
+      found.map((other) => join(dirname(path), other)),
+    );
+  }
+  return longer.get(path);
+}
+
+const continues = /\.+(?:[\w+/-]|\\\\)/y;
+function namedAt(text, at, path) {
+  const needle = JSON.stringify(path).slice(1, -1);
+  if (!text.startsWith(needle, at)) return false;
+  // A sibling whose name extends this one is the checkout named when the text spells it in full.
+  if (extensions(path).some((sibling) => namedAt(text, at, sibling))) return false;
+  const end = at + needle.length;
+  // Dots belong to the name only when more of a path follows them.
+  continues.lastIndex = end;
+  if (text[end] === ".") return !continues.test(text);
+  return !/[\w+-]/.test(text[end] ?? "");
 }
 
 // A file URL spells its path in whatever encoding the caller chose, so search
@@ -69,7 +94,7 @@ function decodeFileURLs(text) {
   const plain = text.replace(/file:[^\s"\\]+/gi, (url) => {
     try {
       const path = fileURLToPath(url);
-      paths.push(path, path.replace(/[.,;:!?)\]}'>]+$/, ""));
+      paths.push(path, path.replace(/[^\p{L}\p{N}_/]+$/u, ""));
       return JSON.stringify(path).slice(1, -1);
     } catch {
       return url;
