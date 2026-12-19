@@ -176,6 +176,26 @@ test("a clean merged worktree with no sessions is safe", () => {
   assert.equal(r.BUCKET, "safe");
 });
 
+for (const [state, bucket] of Object.entries({
+  MERGED: "safe",
+  CLOSED: "safe",
+  OPEN: "hold-open-pr",
+  none: "review",
+})) {
+  test(`a clean idle unmerged worktree with PR state ${state} is ${bucket}`, () => {
+    const fx = fixture();
+    stubOpencode(fx);
+    git(fx.wt, "switch", "-qc", "feat");
+    git(fx.wt, "commit", "-q", "--allow-empty", "-m", "unmerged");
+    const prs = state === "none" ? [] : [{ number: 7, state, headRefName: "feat" }];
+    writeFileSync(join(fx.bin, "gh"), `#!/bin/sh\necho '${JSON.stringify(prs)}'\n`, { mode: 0o755 });
+    const r = audit(fx);
+    assert.equal(r.MERGED, "no");
+    assert.equal(r.PR, state === "none" ? "-" : `#7/${state.toLowerCase()}`);
+    assert.equal(r.BUCKET, bucket);
+  });
+}
+
 for (const [name, reply] of Object.entries({
   "opencode is missing": undefined,
   "the session query fails": "fail",
