@@ -413,6 +413,7 @@ function setup() {
     }
     const plan = Schema.decodeUnknownSync(planSchema, strict)(JSON.parse(readFileSync(0, "utf8")))
     models = plan.models
+    literal(native, (id) => Object.hasOwn(models, id))
     const lines = [
       "# format: opencode-agents",
       "# defaults: 3",
