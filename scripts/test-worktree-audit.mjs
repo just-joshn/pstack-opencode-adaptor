@@ -394,6 +394,35 @@ test("a file URL through a symlink alias still counts inside backticks, brackets
   }
 });
 
+test("a file URL into a sibling whose name extends the worktree's counts for the sibling only", () => {
+  for (const name of ["beta copy", "betaé", "beta (2)", "beta%41"]) {
+    for (const [key, entry] of [...Object.entries(transcript), ["text", (uri) => ({ text: `Review ${uri}` })]]) {
+      const fx = fixture("beta");
+      git(fx.repo, "worktree", "add", "-q", "--detach", join(fx.dir, name), "main");
+      const uri = pathToFileURL(join(fx.dir, name, "a.txt")).href;
+      const item = entry(uri);
+      stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+        ses_main: key === "text" ? { messages: [item] } : { [key]: [item] },
+      });
+      assert.deepEqual(
+        Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE.slice(fx.dir.length + 1), r.BUCKET])),
+        { beta: "safe", [name]: "verify-recent-chat" },
+        `${key} ${uri}`,
+      );
+    }
+  }
+});
+
+test("a long chain of siblings that extend each other's names does not slow the audit", () => {
+  const fx = fixture("a");
+  for (let n = 2; n <= 26; n++) mkdirSync(join(fx.dir, "a".repeat(n)));
+  const text = { type: "user", payload: { text: `Review ${join(fx.dir, "a".repeat(40))} and ${fx.wt}/a.txt` } };
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { inbox: [text] } });
+  const started = Date.now();
+  assert.equal(audit(fx).BUCKET, "verify-recent-chat");
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+});
+
 test("a path written after file: without encoding still marks its worktree recent", () => {
   const fx = fixture("pc%20t");
   const text = { type: "user", payload: { text: `Please review file://${fx.wt}/a.txt` } };
