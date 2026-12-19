@@ -74,17 +74,23 @@ function extensions(path) {
   return longer.get(path);
 }
 
-const continues = /\.+(?:[\w+/-]|\\\\)/y;
-function namedAt(text, at, path) {
-  const needle = JSON.stringify(path).slice(1, -1);
-  if (!text.startsWith(needle, at)) return false;
-  // A sibling whose name extends this one is the checkout named when the text spells it in full.
-  if (extensions(path).some((sibling) => namedAt(text, at, sibling))) return false;
-  const end = at + needle.length;
+const dots = /\.+(?:[\w+/-]|\\\\)/y;
+// A percent escape continues a name written inside a file URL.
+const more = /[\w+-]|%[0-9a-f]{2}/iy;
+function ends(text, end) {
   // Dots belong to the name only when more of a path follows them.
+  const continues = text[end] === "." ? dots : more;
   continues.lastIndex = end;
-  if (text[end] === ".") return !continues.test(text);
-  return !/[\w+-]/.test(text[end] ?? "");
+  return !continues.test(text);
+}
+
+function namedAt(text, at, path) {
+  const spelled = (name) => {
+    const needle = JSON.stringify(name).slice(1, -1);
+    return text.startsWith(needle, at) && ends(text, at + needle.length);
+  };
+  // A sibling whose name extends this one is the checkout named when the text spells it in full.
+  return spelled(path) && !extensions(path).some(spelled);
 }
 
 // A file URL spells its path in whatever encoding the caller chose, so search

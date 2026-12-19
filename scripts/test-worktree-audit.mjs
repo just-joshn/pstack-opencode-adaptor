@@ -396,7 +396,8 @@ test("a file URL through a symlink alias still counts inside backticks, brackets
 
 test("a file URL into a sibling whose name extends the worktree's counts for the sibling only", () => {
   for (const name of ["beta copy", "betaé", "beta (2)", "beta%41"]) {
-    for (const [key, entry] of [...Object.entries(transcript), ["text", (uri) => ({ text: `Review ${uri}` })]]) {
+    const forms = { ...transcript, text: (uri) => ({ text: `Review ${uri}` }) };
+    for (const [key, entry] of Object.entries(forms)) {
       const fx = fixture("beta");
       git(fx.repo, "worktree", "add", "-q", "--detach", join(fx.dir, name), "main");
       const uri = pathToFileURL(join(fx.dir, name, "a.txt")).href;
