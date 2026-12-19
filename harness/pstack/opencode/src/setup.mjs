@@ -12,12 +12,15 @@ import {
 } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { Config } from "@opencode/schema/config"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { ConfigModel } from "@opencode/schema/config/model"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
+import { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Schema } from "effect"
 import { applyEdits, modify, parseTree, getNodeValue } from "jsonc-parser"
+import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
 import { isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
@@ -71,6 +74,10 @@ function config(text, base) {
   const effective = expanded(raw, base)
   if (!Schema.is(Schema.toEncoded(Config.Info))(effective))
     throw new Error("Invalid OpenCode configuration")
+  for (const layer of [effective, effective.experimental]) {
+    if (layer?.policies)
+      layer.policies = Schema.decodeUnknownSync(Schema.Array(ConfigPolicy.Info))(layer.policies)
+  }
   return { raw, effective }
 }
 
@@ -222,6 +229,28 @@ function toolPolicies(effective, action) {
   })
 }
 
+function checkPlugin(policies, target, base) {
+  if (!policies.length) return
+  const spec = npa(target, base)
+  const local = spec.type === "directory" || spec.type === "file"
+  const source = local
+    ? target.startsWith("file://")
+      ? resolve(fileURLToPath(target))
+      : spec.fetchSpec
+    : spec.registry
+      ? (spec.subSpec ?? spec).name
+      : spec.saveSpec
+  if (!source) throw new Error(`Cannot verify plugin.use policy for ${target}`)
+  const policy = policies.findLast(({ resource, effect }) => {
+    if (effect === "deny")
+      return wildcard(resource, source) || (!local && wildcard(resource, target))
+    if (!local && !spec.registry) return resource === "*" || resource === source
+    return wildcard(resource, source)
+  })
+  if (policy?.effect === "deny")
+    throw new Error(`A plugin.use policy keeps pstack from loading. Allow ${source} before setup.`)
+}
+
 function checkRole(role, id, agent, effective) {
   const permissions = effective.permissions ?? []
   const fail = (fix) => {
@@ -271,18 +300,21 @@ function setup() {
   if (matches.length !== 1 || control?.startsWith("-")) {
     throw new Error("Expected one enabled pstack package matching the supplied target.")
   }
-  const names = [target, resolve(base, target), "pstack"]
-  const policy = statements(effective, "plugin.use").findLast(({ resource }) =>
-    names.some((name) => wildcard(resource, name)),
-  )
-  if (policy?.effect === "deny")
-    throw new Error("A plugin.use policy keeps pstack from loading. Allow pstack before setup.")
+  checkPlugin(statements(effective, "plugin.use"), expanded(target, base), base)
   const entry = plugins[index]
   const options = typeof entry === "string" ? {} : (entry.options ?? {})
   if (!Schema.is(optionsSchema)(effective.plugins[index].options ?? {}))
     throw new Error("Invalid pstack options")
   const registered = new Set(options.roleSeats)
   const reviewers = { ...options.readonlyAgents }
+  for (const map of ["agent", "mode"]) {
+    for (const id of Object.keys(current[map] ?? {})) {
+      if (isReviewer(id) || isReviewer(expanded(id, base) ?? ""))
+        throw new Error(
+          `Move the pstack reviewer ${id} from the legacy "${map}" map to "agents" in the V2 shape, then rerun setup.`,
+        )
+    }
+  }
   const native = current.agents ?? {}
   let text = before
   const set = (path, value) => {
