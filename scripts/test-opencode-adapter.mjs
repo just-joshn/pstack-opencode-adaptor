@@ -650,6 +650,30 @@ test("setup accepts any agent ID OpenCode registers that fits on a role line", a
   }
 });
 
+test("setup checks an independent agent under pstack/ like any native agent and leaves it out of roleSeats", async () => {
+  const dir = join(scratch, "independent pstack ids");
+  await mkdir(join(dir, ".opencode/agents/pstack"), { recursive: true });
+  const file = join(dir, "opencode.json");
+  await writeFile(join(dir, ".opencode/agents/pstack/local.md"), "---\nmode: subagent\n---\nHelp.");
+  for (const { id, settings, accepted } of [
+    { id: "pstack/custom", settings: { mode: "subagent" }, accepted: true },
+    { id: "pstack/team/reviewer", settings: { mode: "all" }, accepted: true },
+    { id: "pstack/local", accepted: true },
+    { id: "pstack/custom", settings: { model: "fixture/reader" }, accepted: false },
+  ]) {
+    await writeFile(file, JSON.stringify({ plugins: [target], agents: settings && { [id]: settings } }));
+    const input = withRoles({ "interrogate reviewers": [id] });
+    if (!accepted) {
+      assert.throws(() => setup(file, input), new RegExp(`${id} cannot serve`), id);
+      continue;
+    }
+    setup(file, input);
+    const rule = await readFile(join(dir, "rules/pstack-models.md"), "utf8");
+    assert.ok(rule.includes(`\ninterrogate reviewers: ${id}\n`), id);
+    assert.ok(!JSON.parse(await readFile(file, "utf8")).plugins[0].options.roleSeats.includes(id), id);
+  }
+});
+
 test("setup refuses cross-judges that cannot read the candidates", async () => {
   const rule = (action, effect) => ({ action, resource: "*", effect });
   const judge = (...permissions) => ({ plugins: [target], agents: { [reader]: { permissions } } });
