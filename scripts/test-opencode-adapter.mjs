@@ -76,6 +76,55 @@ const seats = [
   { model: "fixture-google/raw#low", target: "low" },
   { model: "fixture-google/raw#budget", target: "low" },
 ];
+const cap = "Choose an effort at or below xhigh.";
+const confirmEffort = "Confirm the selected variant's effort before changing its budget.";
+const nativeChatModels = {
+  mistral: "mistral-5-flash",
+  "fireworks-ai": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+  togetherai: "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast",
+  alibaba: "deepseek-v4.1-flash-1214",
+  zai: "glm-5.4",
+  cerebras: "inkling-2-small",
+  moonshotai: "kimi-k3.1-pro",
+  deepseek: "deepseek-v4-pro",
+};
+const mixedEffortCases = [
+  [{ model: "fixture/body-ceiling#mixed" }, { issue: cap }],
+  [{ model: "fixture/body-ceiling-generated#mixed" }, { issue: cap }],
+  [{ model: "fixture-responses/worker#opaque" }, { issue: cap }],
+  [{ model: "fixture-responses/worker#opaque", target: "xhigh" }, { model: "fixture-responses/worker#safe" }],
+  [{ model: "fixture-responses/worker#field-cleared" }, {}],
+  [{ model: "fixture-responses/worker#field-cleared", target: "xhigh" }, { issue: confirmEffort }],
+  [{ model: "fixture-responses/worker#mixed-high", target: "medium" }, { model: "fixture-responses/worker#low" }],
+  [
+    { model: "fixture-responses/worker#mixed-high", target: "xhigh", efforts: { "mixed-high": "low" } },
+    { issue: confirmEffort },
+  ],
+  [{ model: "fixture-responses/worker", target: "xhigh" }, { model: "fixture-responses/worker#safe" }],
+  [{ model: "fixture-openai/worker#generated" }, { issue: cap }],
+  [{ model: "fixture-openai/worker#persistent-raw" }, { issue: cap }],
+  [{ model: "fixture-anthropic/raw#mixed" }, { issue: cap }],
+  [{ model: "fixture-anthropic-compatible/mixed#generated" }, { issue: cap }],
+  [{ model: "fixture-anthropic-compatible/mixed#cleared", target: "xhigh" }, { issue: confirmEffort }],
+  [{ model: "fixture-google/mixed#generated" }, { issue: cap }],
+  [{ model: "fixture-google/mixed#raw" }, { issue: cap }],
+  [{ model: "fixture-google/mixed#cleared", target: "xhigh" }, { issue: confirmEffort }],
+  ...Object.entries(nativeChatModels).map(([provider, model]) => [
+    { model: `${provider}/${model}#max`, efforts: { max: "low" } },
+    { issue: cap },
+  ]),
+  [{ model: "mistral/mistral-5-flash#max", target: "xhigh" }, { model: "mistral/mistral-5-flash#high" }],
+  [{ model: "deepseek/deepseek-v4-pro#max", target: "xhigh" }, { model: "deepseek/deepseek-v4-pro#high" }],
+  [{ model: "deepseek/deepseek-v4-pro", target: "high" }, { model: "deepseek/deepseek-v4-pro#high" }],
+  [{ model: "deepseek/deepseek-v4-pro", target: "medium" }, { model: "deepseek/deepseek-v4-pro#low" }],
+  [{ model: "fixture-deepseek/worker#ultra" }, { issue: cap }],
+  [{ model: "fixture-deepseek/worker#xhigh", target: "high" }, {}],
+  [{ model: "fixture-deepseek/worker#medium", target: "high" }, {}],
+  [{ model: "fixture-deepseek/worker#medium", target: "medium" }, { model: "fixture-deepseek/worker#low" }],
+  [{ model: "fixture-deepseek/worker#minimal", target: "low" }, {}],
+  [{ model: "fixture-deepseek/worker#disabled" }, {}],
+  [{ model: "fixture-deepseek/worker#confirmed", target: "medium", efforts: { confirmed: "medium" } }, {}],
+];
 let scratch;
 let server;
 const requests = [];
@@ -141,7 +190,7 @@ export default {
       } });
       editor.add({ name: "test-model-plan", execute: async ({ sessionID }) => {
         const tool = (await ctx.tool.list()).find(({ id }) => id === "pstack_model_plan");
-        const result = await tool.execute({ seats: ${JSON.stringify(seats)} }, {
+        const result = await tool.execute({ seats: ${JSON.stringify([...seats, ...mixedEffortCases.map(([seat]) => seat)])} }, {
           sessionID, agent: "build", id: "test-call", messageID: "msg_test",
         });
         await ctx.session.prompt({ sessionID, text: result.content, resume: false });
@@ -277,6 +326,7 @@ async function fixture(name, plugin, agents = {}) {
                   { id: "override", body: { reasoning_effort: "medium" } },
                   { id: "cleared", body: { reasoning_effort: null } },
                   { id: "unknown", body: { reasoning_effort: "medium", thinking: { budget: 32000 } } },
+                  { id: "mixed", body: { reasoning: { budget: 32000 } } },
                 ],
               },
               "body-user": {
@@ -293,6 +343,10 @@ async function fixture(name, plugin, agents = {}) {
                   { id: "maximum", settings: { reasoningEffort: "max" } },
                   { id: "raw", body: { reasoning_effort: "max", top_p: 0.8 } },
                 ],
+              },
+              "body-ceiling-generated": {
+                settings: { reasoningEffort: "max" },
+                variants: [{ id: "mixed", body: { thinking: { budget: 32000 } } }],
               },
               disabled: { disabled: true },
             },
@@ -319,6 +373,10 @@ async function fixture(name, plugin, agents = {}) {
                   { id: "summary", settings: { reasoningEffort: "medium" }, body: { reasoning: { summary: "auto" } } },
                   { id: "safe", body: { reasoning: { effort: "high" } } },
                   { id: "cleared", body: { reasoning: null } },
+                  { id: "opaque", body: { reasoning: { fixture_metadata: "note" } } },
+                  { id: "field-cleared", body: { reasoning: { effort: null, fixture_metadata: "note" } } },
+                  { id: "mixed-high", body: { reasoning: { effort: "high", fixture_metadata: "note" } } },
+                  { id: "low", body: { reasoning: { effort: "low" } } },
                 ],
               },
             },
@@ -331,6 +389,16 @@ async function fixture(name, plugin, agents = {}) {
                 variants: [
                   { id: "pro", settings: { reasoningEffort: "max" }, body: { reasoning: { mode: "pro" } } },
                   { id: "fast", settings: { reasoningEffort: "max" }, body: { service_tier: "priority" } },
+                  {
+                    id: "generated",
+                    settings: { reasoningEffort: "max" },
+                    body: { reasoning: { fixture_metadata: "note" } },
+                  },
+                  {
+                    id: "persistent-raw",
+                    settings: { experimental: { persistentReasoning: { deadline: "24h" } } },
+                    body: { reasoning: { effort: "max", fixture_metadata: "note" } },
+                  },
                   {
                     id: "persistent",
                     settings: { reasoningEffort: "max", experimental: { persistentReasoning: { deadline: "24h" } } },
@@ -357,12 +425,30 @@ async function fixture(name, plugin, agents = {}) {
                 variants: [
                   { id: "maximum", body: { output_config: {} } },
                   {
+                    id: "mixed",
+                    body: {
+                      output_config: { fixture_metadata: "note" },
+                      thinking: { type: "enabled", budget_tokens: 1200 },
+                    },
+                  },
+                  {
                     id: "format",
                     body: {
                       output_config: { effort: "high", format: { type: "json_schema", schema: { type: "object" } } },
                     },
                   },
                 ],
+              },
+            },
+          },
+          "fixture-anthropic-compatible": {
+            package: "@opencode/ai/providers/anthropic-compatible",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              mixed: {
+                settings: { effort: "max" },
+                body: { thinking: { type: "enabled", budget_tokens: 1200 } },
+                variants: [{ id: "generated" }, { id: "cleared", body: { output_config: null } }],
               },
             },
           },
@@ -377,6 +463,38 @@ async function fixture(name, plugin, agents = {}) {
                 variants: [
                   { id: "low", body: { generationConfig: { thinkingConfig: { includeThoughts: true } } } },
                   { id: "budget", body: { generationConfig: { thinkingConfig: { thinkingBudget: 32000 } } } },
+                ],
+              },
+              mixed: {
+                settings: { thinkingConfig: { thinkingLevel: "max" } },
+                body: { generationConfig: { thinkingConfig: { thinkingBudget: 32000 } } },
+                variants: [
+                  { id: "generated" },
+                  { id: "raw", body: { generationConfig: { thinkingConfig: { thinkingLevel: "max" } } } },
+                  { id: "cleared", body: { generationConfig: { thinkingConfig: null } } },
+                ],
+              },
+            },
+          },
+          ...Object.fromEntries(
+            Object.keys(nativeChatModels).map((id) => [
+              id,
+              { settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" } },
+            ]),
+          ),
+          "fixture-deepseek": {
+            package: "@opencode/ai/providers/deepseek",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              worker: {
+                variants: [
+                  { id: "ultra", body: { reasoning_effort: "ultra", thinking: { type: "enabled" } } },
+                  { id: "xhigh", settings: { reasoningEffort: "xhigh" }, body: { thinking: { type: "enabled" } } },
+                  { id: "medium", settings: { reasoningEffort: "medium" }, body: { thinking: { type: "enabled" } } },
+                  { id: "low", settings: { reasoningEffort: "low" }, body: { thinking: { type: "enabled" } } },
+                  { id: "minimal", settings: { reasoningEffort: "minimal" }, body: { thinking: { type: "enabled" } } },
+                  { id: "disabled", settings: { reasoningEffort: "max" }, body: { thinking: { type: "disabled" } } },
+                  { id: "confirmed", body: { thinking: { type: "enabled" } } },
                 ],
               },
             },
@@ -2875,7 +2993,7 @@ test("model planning keeps exact IDs and respects verified variant effort", asyn
     assert.equal(plan[index].model, seats[index].model);
     assert.match(plan[index].issue, message);
   }
-  assert.deepEqual(plan.slice(6), [
+  assert.deepEqual(plan.slice(6, seats.length), [
     { model: "fixture/Vendor/Worker Alternate#High Effort" },
     { model: "fixture/Vendor/Worker Alternate#High Effort" },
     { model: "fixture/minimal-only#tiny" },
@@ -2937,6 +3055,18 @@ test("model planning keeps exact IDs and respects verified variant effort", asyn
       issue: "Confirm the selected variant's effort before changing its budget.",
     },
   ]);
+});
+
+test("model planning separates known effort from uncertainty about mixed provider controls", async (t) => {
+  const { api, id } = await location("defaults");
+  await api(`session/${id}/command`, { name: "test-model-plan", text: "" });
+  const [message] = await api(`session/${id}/inbox`);
+  const plan = JSON.parse(message.payload.text).slice(seats.length);
+  for (const [index, [seat, outcome]] of mixedEffortCases.entries()) {
+    await t.test(JSON.stringify(seat), () => {
+      assert.deepEqual(plan[index], { model: seat.model, ...outcome });
+    });
+  }
 });
 
 test("the API handoff keeps the selected model and activates the worker before admitting implementation", async () => {
