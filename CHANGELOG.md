@@ -12,6 +12,7 @@
 - Setup checks the supplied config and local Markdown agents for primary-only agents, one-step limits and blanket permission denials. Code workers and Arena runners need edit access. Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` with read access to the candidates for Arena cross-judges.
 - `/pstack:sharpen` keeps the upstream four steps, checks project context before rewriting a request and leaves unconfirmed requirements open.
 - The cleanup playbook removes a `wip:N` or `untracked:N` worktree with `--force` only after you approve it and the reviewed file list is unchanged.
+- The plugin depends on `@opencode/plugin` and `@opencode/schema` at `latest`, as the [plugin guide](https://opencode.ai/docs/build/plugins/#parts) shows, so a new install or update resolves the current SDK. `effect` stays at the exact version those packages use.
 - `pstack/readonly` and its seats can read outside the project, so an Arena judge can read candidates in another worktree or a temp folder. Edits, shell, Code Mode and delegation stay denied, `.env` reads still ask, and an `external_directory` deny in your rules still applies. Setup refuses a judge that your rules keep out of every outside directory.
 
 ### Fixed

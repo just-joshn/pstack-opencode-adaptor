@@ -6,8 +6,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@opencode/plugin": "2.5.1",
-    "@opencode/schema": "2.5.1",
+    "@opencode/plugin": "latest",
+    "@opencode/schema": "latest",
     "effect": "4.1.0",
     "jsonc-parser": "3.3.1",
     "npm-package-arg": "13.0.2",
