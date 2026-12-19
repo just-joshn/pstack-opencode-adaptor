@@ -291,6 +291,18 @@ test("a path mention counts for the checkout it names, not a sibling sharing its
   }
 });
 
+test("a dot before a path separator still belongs to the worktree name", () => {
+  const fx = fixture("beta");
+  const dotted = `${fx.wt}.`;
+  git(fx.repo, "worktree", "add", "-q", "--detach", dotted, "main");
+  const text = { type: "user", payload: { text: `Review ${join(dotted, "a.txt")}` } };
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { inbox: [text] } });
+  assert.deepEqual(
+    Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE, r.BUCKET])),
+    { [fx.wt]: "safe", [dotted]: "verify-recent-chat" },
+  );
+});
+
 test("unreadable messages from a recent session elsewhere leave the worktree unverified", () => {
   const fx = fixture();
   stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: "fail" } });
