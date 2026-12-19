@@ -241,6 +241,15 @@ function legacyRules(entries) {
   })
 }
 
+// OpenCode joins a file's variant to that file's model unless the model already names one.
+// An expanded model keeps its own variant.
+function reference(model, variant) {
+  if (typeof model === "object")
+    return `${model.providerID}/${model.model}${model.variant ? `#${model.variant}` : ""}`
+  const joined = typeof variant === "string" && /^[^#]+$/.test(variant) && !model.includes("#")
+  return joined ? `${model}#${variant}` : model
+}
+
 function localAgents(base, config, checks) {
   const folder = resolve(base)
   const root =
@@ -267,7 +276,8 @@ function localAgents(base, config, checks) {
       })
     }
   }
-  for (const [id, data] of Object.entries(config.agents ?? {})) found.set(id, data)
+  for (const [id, data] of Object.entries(config.agents ?? {}))
+    found.set(id, { ...data, ...(data.model && { model: reference(data.model) }) })
   for (const { path, folder: kind } of agentFiles(root)) {
     let data
     try {
@@ -291,13 +301,10 @@ function localAgents(base, config, checks) {
     )
       throw new Error(`${id} cannot serve this role until you migrate ${path} to OpenCode V2.`)
     const previous = found.get(id)
-    // OpenCode joins a file's variant to that file's model unless the model already names one.
-    const { model, variant } = data
-    const joined = typeof variant === "string" && /^[^#]+$/.test(variant) && !model?.includes("#")
     found.set(id, {
       ...previous,
       ...data,
-      ...(model && { model: joined ? `${model}#${variant}` : model, modelFile: path }),
+      ...(data.model && { model: reference(data.model, data.variant), modelFile: path }),
       mode: kind.startsWith("mode") ? "primary" : (data.mode ?? previous?.mode),
       permissions: [...(previous?.permissions ?? []), ...(data.permissions ?? [])],
     })
