@@ -52,6 +52,16 @@ const seats = [
   { model: "fixture/ceiling" },
   { model: "fixture/ceiling#default" },
   { model: "fixture/ceiling", target: "xhigh" },
+  { model: "fixture/ceiling#raw" },
+  { model: "fixture/ceiling#temperature", efforts: { temperature: "low" } },
+  { model: "fixture/ceiling#temperature", target: "xhigh" },
+  { model: "fixture/body-ceiling" },
+  { model: "fixture/body-ceiling#override", target: "medium" },
+  { model: "fixture/body-ceiling#cleared" },
+  { model: "fixture/body-ceiling#cleared", target: "medium" },
+  { model: "fixture/body-ceiling#unknown", target: "medium" },
+  { model: "fixture/body-user#maximum" },
+  { model: "fixture/body-user#maximum", target: "xhigh" },
 ];
 let scratch;
 let server;
@@ -243,6 +253,24 @@ async function fixture(name, plugin, agents = {}) {
                 variants: [
                   { id: "maximum", settings: { reasoningEffort: "max" } },
                   { id: "max", settings: { reasoningEffort: "xhigh" } },
+                  { id: "raw", body: { reasoning_effort: "max" } },
+                  { id: "temperature", body: { reasoning_effort: "max", temperature: 0.12 } },
+                ],
+              },
+              "body-ceiling": {
+                settings: { reasoningEffort: "max" },
+                body: { reasoning_effort: "max", temperature: 0.12 },
+                variants: [
+                  { id: "override", body: { reasoning_effort: "medium" } },
+                  { id: "cleared", body: { reasoning_effort: null } },
+                  { id: "unknown", body: { reasoning_effort: "medium", thinking: { budget: 32000 } } },
+                ],
+              },
+              "body-user": {
+                body: { user: "fixture" },
+                variants: [
+                  { id: "low", settings: { reasoningEffort: "low" } },
+                  { id: "maximum", settings: { reasoningEffort: "max" } },
                 ],
               },
               disabled: { disabled: true },
@@ -2799,6 +2827,22 @@ test("model planning keeps exact IDs and respects verified variant effort", asyn
     { model: "fixture/ceiling", issue: "Choose an effort at or below xhigh." },
     { model: "fixture/ceiling#default", issue: "Choose an effort at or below xhigh." },
     { model: "fixture/ceiling#max" },
+    { model: "fixture/ceiling#raw", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/ceiling#temperature", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/ceiling#max" },
+    { model: "fixture/body-ceiling", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/body-ceiling#override" },
+    { model: "fixture/body-ceiling#cleared" },
+    {
+      model: "fixture/body-ceiling#cleared",
+      issue: "Confirm the selected variant's effort before changing its budget.",
+    },
+    {
+      model: "fixture/body-ceiling#unknown",
+      issue: "Confirm the selected variant's effort before changing its budget.",
+    },
+    { model: "fixture/body-user#maximum", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/body-user#low" },
   ]);
 });
 
