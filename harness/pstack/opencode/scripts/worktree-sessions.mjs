@@ -101,7 +101,15 @@ function decodeFileURLs(text) {
   const plain = text.replace(/file:[^\s"\\]+/gi, (url) => {
     try {
       const path = fileURLToPath(url);
-      paths.push(path, path.replace(/[^\p{L}\p{N}_/]+$/u, ""));
+      const stem = path.replace(/[^\p{L}\p{N}_/]+$/u, "");
+      let target = path;
+      if (stem !== path && !existsSync(path)) {
+        target = stem;
+        for (const name of extensions(stem)) {
+          if (name.length > target.length && path.startsWith(name)) target = name;
+        }
+      }
+      paths.push(target);
       return JSON.stringify(path).slice(1, -1);
     } catch {
       return url;
