@@ -808,6 +808,44 @@ test("setup refuses outside-directory rules that only a non-canonical directory 
   ]);
 });
 
+test("setup uses native case matching for permission actions, paths, shell text, and tool policies", async () => {
+  const rule = (action, resource, effect) => ({ action, resource, effect });
+  const pathIgnoresCase = ["darwin", "win32"].includes(process.platform);
+  const actionIgnoresCase = process.platform === "win32";
+  const read = withRoles({ "judgment and prose": ["helper"] });
+  const shell = withRoles({ "interrogate reviewers": ["helper"] });
+  const helper = (permissions, policies = []) => ({
+    plugins: [target],
+    agents: { helper: { mode: "subagent", permissions } },
+    policies,
+  });
+  const folder = join(scratch, "case-path");
+  const notes = join(folder, "Notes.md");
+  const readRules = (resource) => [
+    rule("external_directory", "*", "deny"),
+    rule("external_directory", join(folder, "*"), "allow"),
+    rule("read", "*", "deny"),
+    rule("read", resource, "allow"),
+  ];
+  await assertRoleSetup("case-rules", [
+    [helper([...readRules(notes), rule("read", join(folder, "notes.md"), "deny")]), read, !pathIgnoresCase],
+    [helper([...readRules(notes), rule("READ", join(folder, "notes.md"), "deny")]), read, !actionIgnoresCase],
+    [
+      helper([...readRules(notes), rule("external_directory", join(scratch, "CASE-PATH", "*"), "deny")]),
+      read,
+      !pathIgnoresCase,
+    ],
+    [helper(readRules(notes), [rule("tool.use", `READ:${join(folder, "notes.md")}`, "deny")]), read, !pathIgnoresCase],
+    [helper([...readRules(join(folder, "Σ.md")), rule("read", join(folder, "ς.md"), "deny")]), read, !pathIgnoresCase],
+    [helper([...readRules(join(folder, "K.md")), rule("read", join(folder, "K.md"), "deny")]), read, true],
+    [
+      helper([rule("shell", "*", "deny"), rule("shell", "git status", "allow"), rule("shell", "GIT status *", "deny")]),
+      shell,
+      !actionIgnoresCase,
+    ],
+  ]);
+});
+
 test("setup answers ordinary secret-file denylists quickly and still refuses one that covers every allowed path", async () => {
   const rule = (action, resource, effect) => ({ action, resource, effect });
   const secrets = ["*.pem", "*.key", "*secret*", "*/.git/*", "*/node_modules/*", "*credentials*", "*/dist/*"];
@@ -1190,6 +1228,41 @@ test("a reviewer moved onto the plugin keeps the last word over global rules, as
   setup(await write("order-moved"), {}, "--repair");
   // A configured deny is final, so a global deny still narrows a moved reviewer's allow.
   assert.deepEqual(await effects("order-moved"), { ...native, "read exception.txt": "deny" });
+});
+
+test("a moved reviewer keeps native path case matching when its own rule follows a global allow", async () => {
+  const rule = (resource, effect) => ({ action: "read", resource, effect });
+  const variant = ["darwin", "win32"].includes(process.platform) ? "deny" : "allow";
+  const expected = { "Notes.md": "deny", "notes.md": variant, "ς.md": variant, "K.md": "allow" };
+  const effects = async (name, move) => {
+    await fixture(
+      name,
+      { package: target, options: { roleSeats: [reader] } },
+      {
+        [reader]: {
+          mode: "subagent",
+          permissions: [rule("Notes.md", "deny"), rule("Σ.md", "deny"), rule("K.md", "deny")],
+        },
+      },
+    );
+    const file = join(scratch, name, "opencode.json");
+    const config = JSON.parse(await readFile(file, "utf8"));
+    const permissions = Object.keys(expected).map((resource) => rule(resource, "allow"));
+    await writeFile(file, JSON.stringify({ ...config, permissions }));
+    if (move) setup(file, {}, "--repair");
+    const { api, session } = await location(name);
+    const { id } = await session(reader);
+    return Object.fromEntries(
+      await Promise.all(
+        Object.keys(expected).map(async (resource) => {
+          const { effect } = await api(`session/${id}/permission`, { action: "read", resources: [resource] });
+          return [resource, effect];
+        }),
+      ),
+    );
+  };
+  assert.deepEqual(await effects("case-native", false), expected);
+  assert.deepEqual(await effects("case-moved", true), expected);
 });
 
 test("setup refuses reviewer settings OpenCode cannot decode instead of moving them", async () => {
