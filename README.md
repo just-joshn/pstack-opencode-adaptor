@@ -34,9 +34,9 @@ To inspect the plugin status directly, run `opencode api plugin.list --param "lo
 
 **Before trusting a reviewer from an older setup, rerun `/pstack:setup-pstack`.** A native `agents["pstack/readonly/..."]` entry with just a model can still write when the plugin is disabled or fails to load. Updating the plugin alone cannot remove those independent agents. Check global and project configuration, including native agent files.
 
-Setup stores reviewers in the plugin's `options.readonlyAgents`. Without pstack those seats disappear. If a reviewer is still under the V1 `agent` or `mode` map, [convert its fields to V2 `agents`](https://opencode.ai/docs/migrate-v1/#agents-and-modes) first. Setup refuses those legacy entries because moving them unchanged could discard restrictions.
+Setup stores reviewers in the plugin's `options.readonlyAgents`. Without pstack those seats disappear. Setup plans require [native V2 agent and permission fields](https://opencode.ai/docs/agents/). If setup names an unsupported reviewer definition, put its settings under native `agents` before running repair.
 
-To migrate just the V2 reviewer entries in a config that declares the plugin, run this from the repository with the exact installed package string and actual config filename:
+To move just the native reviewer entries in a config that declares the plugin, run this from the repository with the exact installed package string and actual config filename:
 
 ```sh
 node harness/pstack/opencode/src/setup.mjs "$(opencode debug paths config)/opencode.jsonc" \
@@ -55,8 +55,6 @@ To disable the plugin, append `"-pstack"` to `plugins` in `opencode.json(c)`. A 
 2. Start a task with `/pstack:poteto-mode <task>` or `@poteto-mode <task>`.
 3. Run `/pstack:poteto-help` for guidance on workflows and setup.
 
-If your pstack model rule still lists model references, rerun setup to move those choices to named agents.
-
 Prefer `/pstack:<id>` for bundled commands. Bare aliases are best effort and can be disabled with the `bareAliases` plugin option. Use `@<id>` to select the effective skill for that ID. pstack provides `pstack/poteto-agent`, `pstack/comment-sicko`, `pstack/readonly`, and `pstack/bootstrap`.
 
 See the [pstack guide](harness/pstack/opencode/docs/guide/README.md) and the [OpenCode adapter](harness/pstack/opencode/docs/harness/opencode.md) for workflow details and Cursor-to-OpenCode mappings.
@@ -71,12 +69,12 @@ Install the repository tools and the plugin dependencies, then run the checks:
 npm ci
 npm ci --prefix harness/pstack/opencode
 npm run check
-npm run test:adapter
+npm exec --yes --package=@opencode/cli@latest -- npm run test:adapter
 npm run test:helpers
 npm run test:skills
 ```
 
-`npm run test:adapter` requires OpenCode on `PATH` and starts an isolated server with a loopback model provider. `npm run test:helpers` requires Git, Bash and `jq`.
+The adapter suite starts an isolated server with a loopback model provider. Run it with the latest OpenCode V2 release as shown above. `npm run test:helpers` requires Git, Bash and `jq`.
 
 To check Sharpen against a live model, run `PSTACK_SHARPEN_MODEL='provider/model#variant' node --test scripts/test-sharpen.mjs` with a model you have configured. This optional test uses your OpenCode data directory for authentication and session history. It sends two prompts about a temporary cart module and may incur provider charges.
 
