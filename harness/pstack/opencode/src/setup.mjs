@@ -101,16 +101,25 @@ function replace(path, before, after) {
   }
 }
 
+const aliases = ["auto", "inherit-parent"]
 const builtins = {
-  plan: [{ action: "edit", resource: "*", effect: "deny" }],
-  explore: [
-    { action: "edit", resource: "*", effect: "deny" },
-    { action: "execute", resource: "*", effect: "deny" },
-  ],
+  build: { mode: "primary" },
+  plan: { mode: "primary", permissions: [{ action: "edit", resource: "*", effect: "deny" }] },
+  general: { mode: "subagent" },
+  explore: {
+    mode: "subagent",
+    permissions: [
+      { action: "edit", resource: "*", effect: "deny" },
+      { action: "execute", resource: "*", effect: "deny" },
+    ],
+  },
+  title: { mode: "primary" },
+  summary: { mode: "primary" },
+  compaction: { mode: "primary" },
 }
 const needs = {
-  "arena runners": [["edit"]],
-  "interrogate reviewers": [["edit"], ["shell", "execute"]],
+  "arena runners": ["edit"],
+  "interrogate reviewers": ["edit", "shell"],
 }
 
 const wildcard = (pattern, value) =>
@@ -122,23 +131,32 @@ const wildcard = (pattern, value) =>
     process.platform === "win32" ? "i" : "",
   ).test(value)
 
-function checkCapable(role, id, agent, permissions = []) {
-  const defaults = Object.hasOwn(builtins, id) ? builtins[id] : []
+function mode(id, agent) {
+  if (isReviewer(id)) return "subagent"
+  if (agent?.mode) return agent.mode
+  if (Object.hasOwn(builtins, id)) return builtins[id].mode
+  return agent && !id.startsWith("pstack/") ? "primary" : "subagent"
+}
+
+function checkRole(role, id, agent, permissions = []) {
+  if (aliases.includes(id)) return
+  const fail = (fix) => {
+    throw new Error(`${id} cannot serve ${role}. ${fix}`)
+  }
+  if (agent?.disabled) fail("Enable it or choose another agent.")
+  if (mode(id, agent) === "primary") fail('Set its mode to "subagent" or "all".')
+  if (agent?.steps === 1) fail("Allow at least two steps so it can call tools.")
+  if (role === "arena cross-judge pool" && !isReviewer(id)) fail("Choose a pstack/readonly seat.")
+  if (!needs[role]) return
+  const defaults = Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
   const rules = [...defaults, ...permissions, ...(agent?.permissions ?? [])]
   const denied = (action) => {
     const matching = rules.filter((rule) => wildcard(rule.action, action))
-    const last = matching.findLastIndex(({ resource }) => /^\*+$/.test(resource))
+    const last = matching.findLastIndex(({ resource }) => resource && /^\**\??\**$/.test(resource))
     return last >= 0 && matching.slice(last).every(({ effect }) => effect === "deny")
   }
-  if (
-    isReviewer(id) ||
-    id === "pstack/bootstrap" ||
-    agent?.disabled ||
-    needs[role].some((actions) => actions.every(denied))
-  ) {
-    const allowed = needs[role].map((actions) => actions.join(" or ")).join(" and ")
-    throw new Error(`${id} cannot serve ${role}. Choose an agent allowed to ${allowed}.`)
-  }
+  if (isReviewer(id) || needs[role].some(denied))
+    fail(`Choose an agent allowed to ${needs[role].join(" and ")}.`)
 }
 
 function setup() {
@@ -185,6 +203,7 @@ function setup() {
     set(["agents", id], undefined)
   }
   const rule = resolve(dirname(file), "rules/pstack-models.md")
+  const checks = []
   let mapping
   if (action !== "--repair") {
     if (options.bareAliases !== undefined && typeof options.bareAliases !== "boolean") {
@@ -202,7 +221,7 @@ function setup() {
       if (!ids?.length) throw new Error(`Missing choices for ${role}`)
       for (const id of ids) {
         if (!/^[\w./-]+$/.test(id)) throw new Error(`Invalid agent for ${role}`)
-        if (needs[role]) checkCapable(role, id, effective.agents?.[id], effective.permissions)
+        checks.push([role, id])
         if (!id.startsWith("pstack/")) continue
         if (!seatID.test(id)) throw new Error(`Expected a named pstack seat: ${id}`)
         selected.add(id)
@@ -231,7 +250,13 @@ function setup() {
   if (Schema.decodeUnknownExit(agents, strict)(expanded(reviewers, base))._tag === "Failure")
     throw new Error("Invalid reviewer settings")
   set(["plugins", index], { package: target, options: updated })
-  config(text, base)
+  const { effective: planned } = config(text, base)
+  for (const [role, id] of checks) {
+    const agent = isReviewer(id)
+      ? planned.plugins[index].options.readonlyAgents[id]
+      : planned.agents?.[id]
+    checkRole(role, id, agent, planned.permissions)
+  }
   if (action === "--preview") {
     console.log(mapping)
     return
