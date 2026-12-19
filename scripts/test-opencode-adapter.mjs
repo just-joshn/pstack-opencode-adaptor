@@ -297,6 +297,27 @@ const plan = {
   models: { [reader]: "fixture/reader", [runner]: "fixture/reader" },
 };
 
+test("setup requires a resource allowed by both the agent and tool policy", async () => {
+  const restricted = (id, action, allowed, denied) => ({
+    plugins: [target],
+    agents: {
+      [id]: {
+        permissions: [
+          { action, resource: "*", effect: "deny" },
+          { action, resource: allowed, effect: "allow" },
+        ],
+      },
+    },
+    policies: [{ action: "tool.use", resource: `${action}:${denied}`, effect: "deny" }],
+  });
+  await assertRoleSetup("combined-rules", [
+    [restricted(runner, "shell", "git status", "git status"), plan, false],
+    [restricted(runner, "shell", "git *", "git status"), plan, true],
+    [restricted(reader, "read", "candidate.txt", "candidate.txt"), plan, false],
+    [restricted(reader, "read", "candidate.txt", "other.txt"), plan, true],
+  ]);
+});
+
 test("setup validates the whole change before publishing JSONC and keeps reruns stable", async () => {
   const dir = join(scratch, "setup with spaces");
   await mkdir(dir);
@@ -502,15 +523,22 @@ test("setup rejects panel members without the tools their role needs", async () 
 });
 
 async function assertRoleSetup(name, cases) {
-  const file = join(scratch, `${name}.json`);
+  const dir = join(scratch, name);
+  const file = join(dir, "opencode.json");
+  const rule = join(dir, "rules/pstack-models.md");
+  await mkdir(join(dir, "rules"), { recursive: true });
   for (const [original, input, accepted] of cases) {
     const text = JSON.stringify(original);
     const label = JSON.stringify([original, input.roles, input.models]);
     await writeFile(file, text);
+    await writeFile(rule, "previous roles\n");
     for (const action of ["--preview", "--apply"]) {
       if (accepted) setup(file, input, action);
       else assert.throws(() => setup(file, input, action), /cannot serve/, label);
-      if (!accepted) assert.equal(await readFile(file, "utf8"), text);
+      if (!accepted || action === "--preview") {
+        assert.equal(await readFile(file, "utf8"), text);
+        assert.equal(await readFile(rule, "utf8"), "previous roles\n");
+      }
     }
   }
 }
@@ -644,6 +672,9 @@ test("setup follows last-match order when a later rule revokes a shell exception
     [rules(rule("*", "deny"), rule("git status *", "allow"), rule("git *", "deny")), plan, false],
     [rules(rule("*", "deny"), rule("git *", "allow"), rule("git push *", "deny")), plan, true],
     [rules(rule("*", "deny"), rule("git *", "deny"), rule("git *", "allow")), plan, true],
+    [rules(rule("*", "deny"), rule("git status", "allow"), rule("git status *", "deny")), plan, false],
+    [rules(rule("*", "deny"), rule("git *", "allow"), rule("git ?", "deny")), plan, true],
+    [rules(rule("?", "deny"), rule("??*", "deny")), plan, false],
   ]);
 });
 
@@ -657,6 +688,10 @@ test("setup respects tool.use policies that block every shell command or edit", 
     [{ plugins: [target], experimental: { policies: [policy("shell:*")] } }, plan, false],
     [policies(policy("shell:*"), policy("shell:git status *", "allow")), plan, true],
     [policies(policy("shell:git push *"), policy("webfetch:*")), plan, true],
+    [policies(policy("shell*")), plan, false],
+    [policies(policy("e*")), plan, false],
+    [policies(policy("shell*"), policy("*:git status", "allow")), plan, true],
+    [policies(policy("shell*"), policy("shell:git status", "allow"), policy("*:git status *")), plan, false],
   ]);
 });
 
