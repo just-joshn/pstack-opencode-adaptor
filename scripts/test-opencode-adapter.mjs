@@ -882,6 +882,128 @@ test("setup drops an unset env placeholder like OpenCode instead of rejecting th
   }
 });
 
+test("setup accepts config OpenCode normalizes and still enforces the valid policy statements", async () => {
+  const dir = join(scratch, "normalized config");
+  await mkdir(dir);
+  const file = join(dir, "opencode.json");
+  const rule = join(dir, "rules/pstack-models.md");
+  const env = { PSTACK_PROBE_UNSET: undefined };
+  const bogus = { action: "bogus.use", resource: "*", effect: "deny" };
+  const scanner = {
+    permissions: [
+      { action: "shell", resource: "git status *", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+    ],
+  };
+  for (const extra of [
+    { instructions: ["{env:PSTACK_PROBE_UNSET}", "A.md"] },
+    { policies: [bogus] },
+    { policies: [scanner] },
+    { experimental: { policies: [bogus] } },
+    { skills: { paths: ["./team-skills"], urls: [] } },
+  ]) {
+    const original = { plugins: [target], ...extra };
+    for (const [input, action] of [
+      [plan, "--preview"],
+      [{}, "--repair"],
+      [plan, "--apply"],
+    ]) {
+      const label = JSON.stringify({ extra, action });
+      await writeFile(file, JSON.stringify(original));
+      setup(file, input, action, env);
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      const kept = Object.fromEntries(Object.keys(extra).map((key) => [key, saved[key]]));
+      if (action === "--apply" && extra.instructions) kept.instructions = kept.instructions.slice(0, -1);
+      assert.deepEqual(kept, extra, label);
+    }
+  }
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(saved.skills, { paths: ["./team-skills"], urls: [] });
+  await writeFile(file, JSON.stringify({ instructions: ["{env:PSTACK_PROBE_UNSET}", "A.md"], plugins: [target] }));
+  setup(file, plan, "--apply", env);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).instructions, ["{env:PSTACK_PROBE_UNSET}", "A.md", rule]);
+
+  const enforced = [
+    { extra: { policies: [bogus, { action: "plugin.use", resource: "*", effect: "deny" }] }, error: /plugin\.use/ },
+    {
+      extra: { policies: [scanner, { action: "tool.use", resource: "shell:*", effect: "deny" }] },
+      error: /cannot serve/,
+    },
+    {
+      extra: { experimental: { policies: [bogus, { action: "tool.use", resource: "edit:*", effect: "deny" }] } },
+      error: /cannot serve/,
+    },
+  ];
+  for (const { extra, error } of enforced) {
+    const text = JSON.stringify({ plugins: [target], ...extra });
+    for (const action of ["--preview", "--apply"]) {
+      await writeFile(file, text);
+      assert.throws(
+        () => setup(file, plan, action),
+        ({ stderr }) => error.test(stderr),
+        JSON.stringify(extra),
+      );
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+});
+
+test("setup keeps JSONC comments on the pstack options it leaves unchanged", async () => {
+  const dir = join(scratch, "plugin comments");
+  await mkdir(dir);
+  const file = join(dir, "opencode.jsonc");
+  const text = `{
+  "plugins": [
+    {
+      "package": ${JSON.stringify(target)}, // pinned checkout
+      "options": {
+        "bareAliases": false /* keep bare names for my own commands */,
+        "roleSeats": [/* seat comment */ ${JSON.stringify(runner)}],
+        "readonlyAgents": {
+          "${reader}": {
+            "system": ${JSON.stringify(customSystem)}, // reviewer prompt
+            "model": "fixture/reader"
+          }
+        }
+      }
+    }
+  ]
+}
+`;
+  const comments = [
+    "// pinned checkout",
+    "/* keep bare names for my own commands */",
+    "/* seat comment */",
+    "// reviewer prompt",
+  ];
+  const parse = (saved) => JSON.parse(saved.replace(/\/\*.*?\*\/|\/\/.*$/gm, ""));
+  for (const { input, action } of [
+    { input: {}, action: "--repair" },
+    { input: plan, action: "--apply" },
+  ]) {
+    await writeFile(file, text);
+    setup(file, input, action);
+    const saved = await readFile(file, "utf8");
+    for (const comment of comments) assert.ok(saved.includes(comment), `${action} kept ${comment}`);
+    const { options } = parse(saved).plugins[0];
+    assert.equal(options.bareAliases, false);
+    assert.deepEqual(options.roleSeats, action === "--apply" ? [runner, reader] : [runner]);
+    assert.deepEqual(options.readonlyAgents[reader], {
+      system: customSystem,
+      model: "fixture/reader",
+      ...(action === "--apply" && { mode: "subagent" }),
+    });
+    setup(file, input, action);
+    assert.equal(await readFile(file, "utf8"), saved);
+  }
+
+  await writeFile(file, `{"plugins": [${JSON.stringify(target)}] /* bare entry */}\n`);
+  setup(file, plan, "--apply");
+  const saved = await readFile(file, "utf8");
+  assert.ok(saved.includes("/* bare entry */"));
+  assert.deepEqual(parse(saved).plugins[0].options.roleSeats, [runner, reader]);
+});
+
 test("setup reads a custom agent's mode from its Markdown file", async () => {
   const dir = join(scratch, "markdown mode");
   const file = join(dir, "opencode.json");
