@@ -562,8 +562,17 @@ test("setup treats ?* and *? edit denials as blanket denials", async () => {
     [deny("?*"), plan, false],
     [deny("*?"), plan, false],
     [deny("*?*"), plan, false],
+    [deny("?"), plan, true],
     [deny("??"), plan, true],
     [deny("*/*"), plan, true],
+  ]);
+});
+
+test("inheriting the model still respects a global shell denial for Interrogate", async () => {
+  const original = { plugins: [target], permissions: [{ action: "shell", resource: "*", effect: "deny" }] };
+  await assertRoleSetup("inherited-shell", [
+    [original, withRoles({ "interrogate reviewers": ["inherit-parent"] }), false],
+    [original, withRoles({ "interrogate reviewers": ["auto"] }), false],
   ]);
 });
 

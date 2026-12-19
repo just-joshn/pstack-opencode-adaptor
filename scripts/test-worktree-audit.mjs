@@ -269,6 +269,16 @@ test("a busy session whose directory was renamed still counts through its symlin
   assert.equal(r.BUCKET, "verify-recent-chat");
 });
 
+test("a busy session with a vanished alias leaves unmatched worktrees unverified", () => {
+  const fx = fixture();
+  const alias = join(fx.dir, "alias");
+  symlinkSync(fx.wt, alias);
+  const t = recent();
+  stubOpencode(fx, page(session("ses_missing", alias, { ...t, busy: t.updated })));
+  rmSync(alias);
+  assert.equal(audit(fx).BUCKET, "verify-unknown-chat");
+});
+
 test("the audit reads one unfiltered snapshot and never prints session titles", () => {
   const fx = fixture();
   stubOpencode(fx, page(session("ses_t", fx.wt, recent())));
