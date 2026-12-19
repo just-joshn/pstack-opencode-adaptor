@@ -599,6 +599,34 @@ test("a moved child still holds both worktrees visited through symlink locations
   });
 });
 
+test("busy children hold queued move destinations before delivery, including symlink aliases", () => {
+  const fx = fixture("linked");
+  const direct = join(fx.dir, "direct");
+  const unused = join(fx.dir, "unused");
+  for (const wt of [direct, unused]) git(fx.repo, "worktree", "add", "-q", "--detach", wt, "main");
+  const alias = join(fx.dir, "alias");
+  symlinkSync(fx.wt, alias);
+  mkdirSync(join(fx.wt, "pkg"));
+
+  const t = old();
+  const child = (id) => session(id, fx.repo, { ...t, busy: t.updated }, { parentID: "ses_parent" });
+  const queued = (directory) => ({
+    type: "move",
+    delivery: "queue",
+    payload: { projectID: PROJECT, location: { directory } },
+  });
+  stubOpencode(fx, page(child("ses_direct"), child("ses_linked")), {
+    ses_direct: { inbox: [queued(direct)] },
+    ses_linked: { inbox: [queued(join(alias, "pkg"))] },
+  });
+  const rows = Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE, [r.SESSION, r.BUCKET]]));
+  assert.deepEqual(rows, {
+    [direct]: ["ses_direct<ses_parent", "verify-recent-chat"],
+    [fx.wt]: ["ses_linked<ses_parent", "verify-recent-chat"],
+    [unused]: ["-", "safe"],
+  });
+});
+
 test("an unreadable historical page leaves the worktree unverified", () => {
   const fx = fixture();
   const [first] = pages([], []);
