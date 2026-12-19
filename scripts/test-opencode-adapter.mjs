@@ -1393,6 +1393,48 @@ test("setup refuses to give a model to a seat whose agents key is a substitution
   }
 });
 
+test("setup refuses a substituted model or mode key in the settings of an agent it gives a model", async () => {
+  const dir = join(scratch, "substituted settings");
+  await mkdir(dir);
+  const file = join(dir, "opencode.json");
+  const entry = (readonlyAgents) => ({ package: target, options: { roleSeats: [runner, reader], readonlyAgents } });
+  for (const [field, value] of [
+    ["model", "fixture/other"],
+    ["mode", "primary"],
+  ]) {
+    await writeFile(join(dir, "field"), `${field}\n`);
+    for (const [config, key, env] of [
+      [{ plugins: [target], agents: { [runner]: { "{file:field}": value } } }, "{file:field}", {}],
+      [
+        { plugins: [target], agents: { [runner]: { "{env:PSTACK_PROBE_FIELD}": value } } },
+        "{env:PSTACK_PROBE_FIELD}",
+        { PSTACK_PROBE_FIELD: field },
+      ],
+      [{ plugins: [entry({ [reader]: { "{file:field}": value } })] }, "{file:field}", {}],
+      [{ plugins: [entry({})], agents: { [reader]: { "{file:field}": value } } }, "{file:field}", {}],
+    ]) {
+      const text = JSON.stringify(config);
+      for (const action of ["--preview", "--apply"]) {
+        await writeFile(file, text);
+        assert.throws(
+          () => setup(file, plan, action, env),
+          ({ stderr }) => stderr.includes(key) && stderr.includes(`"${field}"`) && /literal/.test(stderr),
+          JSON.stringify({ config, action }),
+        );
+        assert.equal(await readFile(file, "utf8"), text);
+      }
+    }
+  }
+  await writeFile(join(dir, "field"), "model\n");
+  await writeFile(file, JSON.stringify({ plugins: [entry({ [reader]: { "{file:field}": "fixture/reader" } })] }));
+  setup(file, {}, "--repair");
+  await writeFile(join(dir, "field"), "description\n");
+  for (const settings of [{ [runner]: { "{file:field}": "Runner" } }, { [reader]: { "{file:field}": "Reader" } }]) {
+    await writeFile(file, JSON.stringify({ plugins: [entry({})], agents: settings }));
+    setup(file, plan, "--apply");
+  }
+});
+
 test("setup refuses a reviewer in the legacy agent or mode map and keeps other legacy entries", async () => {
   const dir = join(scratch, "legacy maps");
   await mkdir(dir);
