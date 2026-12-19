@@ -352,6 +352,14 @@ function setup() {
   if (!before) throw new Error("Install pstack before configuring seats.")
   const bom = before.startsWith("\uFEFF") ? "\uFEFF" : ""
   const { raw: current, effective } = config(before.slice(bom.length), base)
+  const literal = (object, used) => {
+    for (const key of Object.keys(object ?? {})) {
+      const name = expanded(key, base) ?? ""
+      if (key !== name && used(name))
+        throw new Error(`Write "${name}" as a literal key, not the substitution ${key}`)
+    }
+  }
+  literal(current, (name) => ["agents", "agent", "mode", "instructions", "plugins"].includes(name))
   const plugins = current.plugins ?? []
   Schema.decodeUnknownSync(ConfigPlugin.Plugins, strict)(plugins)
   const matches = plugins.flatMap((p, i) =>
@@ -386,9 +394,8 @@ function setup() {
   const set = (path, value, getInsertionIndex) => {
     text = applyEdits(text, modify(text, path, value, { formattingOptions, getInsertionIndex }))
   }
+  literal(native, isReviewer)
   for (const [id, settings] of Object.entries(native)) {
-    if (id !== expanded(id, base) && isReviewer(expanded(id, base) ?? ""))
-      throw new Error(`Write the reviewer ID as a literal key, not a substitution: ${id}`)
     if (!isReviewer(id)) continue
     if (id !== readonlyAgent && !seatID.test(id)) throw new Error(`Invalid reviewer ID: ${id}`)
     if (reviewers[id]) throw new Error(`Resolve duplicate reviewer settings: ${id}`)
