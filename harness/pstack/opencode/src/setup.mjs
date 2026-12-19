@@ -80,7 +80,7 @@ function expanded(data, base, keepEmpty = false) {
 
 const statement = Schema.is(Schema.toEncoded(ConfigPolicy.Info))
 
-function config(text, base) {
+function config(text, path) {
   const errors = []
   const tree = parseTree(text, errors, { allowTrailingComma: true })
   if (errors.length || tree?.type !== "object")
@@ -95,21 +95,17 @@ function config(text, base) {
   }
   checkKeys(tree)
   const raw = getNodeValue(tree)
-  const effective = expanded(raw, base)
-  // OpenCode flattens V1 skill paths and drops invalid policy statements with a warning.
-  const { skills } = effective
-  if (skills?.constructor === Object) {
-    const { paths = [], urls = [] } = skills
-    if (Array.isArray(paths) && Array.isArray(urls)) effective.skills = [...paths, ...urls]
-  }
+  const effective = expanded(raw, dirname(path))
+  // OpenCode drops invalid policy statements with a warning.
   for (const layer of [effective, effective.experimental]) {
     if (Array.isArray(layer?.policies))
       layer.policies = Schema.decodeUnknownSync(Schema.Array(ConfigPolicy.Info))(
         layer.policies.filter(statement),
       )
   }
-  if (!Schema.is(Schema.toEncoded(Config.Info))(effective))
-    throw new Error("Invalid OpenCode configuration")
+  const { skills: _skills, ...settings } = effective
+  if (!Schema.is(Schema.toEncoded(Config.Info))(settings))
+    throw new Error(`Invalid OpenCode configuration in ${path}`)
   return { raw, effective }
 }
 
@@ -192,106 +188,36 @@ const configFolders = [
   process.env.ProgramData && join(process.env.ProgramData, "opencode"),
 ]
 const validAgent = Schema.is(Schema.toEncoded(ConfigAgent.Info))
-const permissionEffect = Schema.Literals(["allow", "ask", "deny"])
-const validEffect = Schema.is(permissionEffect)
-const positiveSteps = Schema.Int.check(Schema.isGreaterThan(0))
-const validLegacyAgent = Schema.is(
-  Schema.Struct({
-    model: Schema.optional(Schema.String),
-    mode: Schema.optional(Schema.Literals(["primary", "subagent", "all"])),
-    disable: Schema.optional(Schema.Boolean),
-    steps: Schema.optional(positiveSteps),
-    maxSteps: Schema.optional(positiveSteps),
-    tools: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
-    permission: Schema.optional(
-      Schema.Union([
-        permissionEffect,
-        Schema.Record(
-          Schema.String,
-          Schema.Union([permissionEffect, Schema.Record(Schema.String, permissionEffect)]),
-        ),
-      ]),
-    ),
-  }),
-)
+const nativeFields = new Set(Object.keys(ConfigAgent.Info.fields))
 
-const validModel = Schema.is(ConfigModel.Short)
-// A file with a field outside these, and none of the V2 markers, is a V1 file.
-const agentFields = new Set([...Object.keys(ConfigAgent.Info.fields), "name", "variant"])
-const v2Markers = ["permissions", "request", "system", "disabled"]
-
-function legacyToolEntries(tools) {
-  return Object.entries(tools ?? {}).flatMap(([tool, enabled]) =>
-    typeof enabled === "boolean" ? [[tool, enabled ? "allow" : "deny"]] : [],
+function checkAgentFields(data, source, markdown = false) {
+  const fields = Object.keys(data).filter(
+    (key) => !nativeFields.has(key) && !(markdown && key === "name"),
   )
-}
-
-function legacyPermissionEntries(permission) {
-  return typeof permission === "string" ? [["*", permission]] : Object.entries(permission ?? {})
-}
-
-function legacyRules(entries) {
-  const actionNames = new Map([
-    ["write", "edit"],
-    ["patch", "edit"],
-    ["apply_patch", "edit"],
-    ["bash", "shell"],
-    ["task", "subagent"],
-  ])
-  return Array.from(entries).flatMap(([name, rule]) => {
-    const action = actionNames.get(name) ?? name
-    const resources = typeof rule === "string" ? [["*", rule]] : Object.entries(rule ?? {})
-    return resources.flatMap(([resource, effect]) =>
-      validEffect(effect) ? [{ action, resource, effect }] : [],
+  if (fields.length)
+    throw new Error(
+      `${source} has unsupported fields: ${fields.join(", ")}. Use native OpenCode V2 agent fields.`,
     )
-  })
 }
 
-// OpenCode joins a file's variant to that file's model unless the model already names one.
-// An expanded model keeps its own variant.
-function reference(model, variant) {
+function reference(model) {
   if (typeof model === "object")
     return `${model.providerID}/${model.model}${model.variant ? `#${model.variant}` : ""}`
-  const joined = typeof variant === "string" && /^[^#]+$/.test(variant) && !model.includes("#")
-  return joined ? `${model}#${variant}` : model
+  return model
 }
 
-// OpenCode translates a V1 agent: permission entries override tools, and maxSteps becomes steps.
-function legacyAgent(data) {
-  if (!validLegacyAgent(data)) return
-  const entries = new Map(
-    legacyToolEntries(data.tools).map(([tool, effect]) => [
-      tool === "write" || tool === "patch" ? "edit" : tool,
-      effect,
-    ]),
-  )
-  for (const [tool, rule] of legacyPermissionEntries(data.permission)) entries.set(tool, rule)
-  const steps = data.steps ?? data.maxSteps
-  return {
-    ...(data.mode && { mode: data.mode }),
-    ...(data.disable !== undefined && { disabled: data.disable }),
-    ...(steps && { steps }),
-    ...(validModel(data.model) && { model: reference(data.model, data.variant) }),
-    permissions: legacyRules(entries),
-  }
-}
-
-function localAgents(base, config, checks) {
-  const folder = resolve(base)
+function localAgents(file, config, selected) {
+  const folder = resolve(dirname(file))
   const root =
     basename(folder) === ".opencode" || configFolders.includes(folder)
       ? folder
       : join(folder, ".opencode")
   const found = new Map()
-  const selected = new Set(checks.map(([, id]) => id).filter((id) => !aliases.includes(id)))
-  for (const kind of ["agent", "mode"]) {
-    for (const [id, data] of Object.entries(config[kind] ?? {})) {
-      const agent = selected.has(id) && legacyAgent(data)
-      if (agent) found.set(id, kind === "mode" ? { ...agent, mode: "primary" } : agent)
-    }
-  }
-  for (const [id, data] of Object.entries(config.agents ?? {}))
+  for (const [id, data] of Object.entries(config.agents ?? {})) {
+    if (!selected.has(id)) continue
+    checkAgentFields(data, `agents.${id} in ${file}`)
     found.set(id, { ...data, ...(data.model && { model: reference(data.model) }) })
+  }
   for (const { path, folder: kind } of agentFiles(root)) {
     let data
     try {
@@ -305,24 +231,19 @@ function localAgents(base, config, checks) {
     if (isReviewer(id))
       throw new Error(`Native reviewer ${id} can outlive pstack. Remove or rename it in ${path}.`)
     if (!selected.has(id)) continue
-    const v1 =
-      !v2Markers.some((key) => Object.hasOwn(data, key)) &&
-      Object.keys(data).some((key) => !agentFields.has(key))
-    const fields = v1
-      ? legacyAgent(data)
-      : validAgent(data) && {
-          ...data,
-          ...(data.model && { model: reference(data.model, data.variant) }),
-        }
-    if (!fields) throw new Error(`Invalid agent file: ${path}`)
+    if (kind.startsWith("mode"))
+      throw new Error(
+        `Legacy agent file ${path}. Use an agent file under agents/ with an explicit mode.`,
+      )
+    checkAgentFields(data, path, true)
+    if (!validAgent(data)) throw new Error(`Invalid agent file: ${path}`)
     const earlier = found.get(id)
     const previous = earlier?.disabled ? { recreated: true } : earlier
     found.set(id, {
       ...previous,
-      ...fields,
-      ...(fields.model && { modelFile: path }),
-      mode: kind.startsWith("mode") ? "primary" : (fields.mode ?? previous?.mode),
-      permissions: [...(previous?.permissions ?? []), ...(fields.permissions ?? [])],
+      ...data,
+      ...(data.model && { model: reference(data.model), modelFile: path }),
+      permissions: [...(previous?.permissions ?? []), ...(data.permissions ?? [])],
     })
   }
   return found
@@ -361,11 +282,7 @@ function checkPlugin(policies, target, base) {
 }
 
 function checkRole(role, id, agent, effective) {
-  const permissions = [
-    ...legacyRules(legacyToolEntries(effective.tools)),
-    ...legacyRules(legacyPermissionEntries(effective.permission)),
-    ...(effective.permissions ?? []),
-  ].map(expandHome)
+  const permissions = (effective.permissions ?? []).map(expandHome)
   const fail = (fix) => {
     throw new Error(`${id} cannot serve ${role}. ${fix}`)
   }
@@ -411,7 +328,7 @@ function setup() {
   const before = read(file)
   if (!before) throw new Error("Install pstack before configuring seats.")
   const bom = before.startsWith("\uFEFF") ? "\uFEFF" : ""
-  const { raw: current, effective } = config(before.slice(bom.length), base)
+  const { raw: current, effective } = config(before.slice(bom.length), path)
   const literal = (object, used) => {
     for (const key of Object.keys(object ?? {})) {
       const name = expanded(key, base) ?? ""
@@ -419,7 +336,7 @@ function setup() {
         throw new Error(`Write "${name}" as a literal key, not the substitution ${key}`)
     }
   }
-  literal(current, (name) => ["agents", "agent", "mode", "instructions", "plugins"].includes(name))
+  literal(current, (name) => ["agents", "instructions", "plugins"].includes(name))
   const plugins = current.plugins ?? []
   const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   for (const plugin of Array.isArray(plugins) ? plugins.filter(record) : []) {
@@ -448,14 +365,6 @@ function setup() {
     throw new Error("Invalid pstack options")
   const registered = new Set(options.roleSeats)
   const reviewers = { ...options.readonlyAgents }
-  for (const map of ["agent", "mode"]) {
-    for (const id of Object.keys(current[map] ?? {})) {
-      if (isReviewer(id) || isReviewer(expanded(id, base) ?? ""))
-        throw new Error(
-          `Move the pstack reviewer ${id} from the legacy "${map}" map to "agents" in the V2 shape, then rerun setup.`,
-        )
-    }
-  }
   const native = current.agents ?? {}
   let text = before.slice(bom.length)
   const formattingOptions = { insertSpaces: true, tabSize: 2 }
@@ -563,8 +472,24 @@ function setup() {
   }
   if (typeof entry === "string") set(["plugins", index], { package: target, options: updated })
   else merge(["plugins", index, "options"], entry.options, updated)
-  const { effective: planned } = config(text, base)
-  const local = localAgents(base, planned, checks)
+  const selectedAgents = new Set(checks.map(([, id]) => id).filter((id) => !aliases.includes(id)))
+  for (const map of ["agent", "mode"]) {
+    for (const id of Object.keys({ ...current[map], ...effective[map] })) {
+      const expandedID = Object.hasOwn(current[map] ?? {}, id) ? (expanded(id, base) ?? "") : id
+      if (isReviewer(expandedID) || selectedAgents.has(expandedID))
+        throw new Error(
+          `Legacy "${map}" entry ${map}.${id} in ${path}. Use a native entry under "agents", then rerun setup.`,
+        )
+    }
+  }
+  if (action !== "--repair") {
+    for (const key of ["permission", "tools"]) {
+      if (Object.hasOwn(effective, key))
+        throw new Error(`Legacy "${key}" in ${path}. Use native "permissions", then rerun setup.`)
+    }
+  }
+  const { effective: planned } = config(text, path)
+  const local = localAgents(path, planned, selectedAgents)
   for (const [id, model] of Object.entries(models)) {
     const agent = local.get(id)
     if (!isReviewer(id) && agent?.model && agent.model !== model)

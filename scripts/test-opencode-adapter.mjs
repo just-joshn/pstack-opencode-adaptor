@@ -990,23 +990,10 @@ test("setup refuses selected legacy definitions without publishing", async (t) =
   }
 });
 
-test("setup refuses writers that OpenCode denies through a V1 map or built-in defaults", async () => {
-  const legacy = { mode: "subagent", model: "fixture/reader" };
+test("setup refuses writers that OpenCode denies through built-in defaults", async () => {
   const helper = withRoles({ "bug-fix": ["helper"] });
-  await assertRoleSetup("legacy-writers", [
-    [{ plugins: [target], agent: { helper: { ...legacy, permission: { edit: "deny" } } } }, helper, false],
-    [{ plugins: [target], agent: { helper: { ...legacy, permission: "deny" } } }, helper, false],
-    [{ plugins: [target], agent: { helper: { ...legacy, tools: { write: false } } } }, helper, false],
-    [{ plugins: [target], agent: { helper: { ...legacy, permission: { patch: { "*": "deny" } } } } }, helper, false],
-    [{ plugins: [target], agent: { helper: { ...legacy, disable: true } } }, helper, false],
-    [{ plugins: [target], agent: { helper: { ...legacy, maxSteps: 1 } } }, helper, false],
-    [{ plugins: [target], agent: { helper: legacy } }, helper, true],
-    [{ plugins: [target], mode: { helper: legacy } }, helper, false],
-    [
-      { plugins: [target], agent: { helper: { ...legacy, permission: "deny" } }, agents: { helper: legacy } },
-      helper,
-      true,
-    ],
+  await assertRoleSetup("built-in writers", [
+    [{ plugins: [target], agents: { helper: { mode: "subagent", model: "fixture/reader" } } }, helper, true],
     [{ plugins: [target], agents: { title: { mode: "subagent" } } }, withRoles({ "bug-fix": ["title"] }), false],
     [{ plugins: [target], agents: { summary: { mode: "subagent" } } }, withRoles({ "bug-fix": ["summary"] }), false],
     [
@@ -1036,7 +1023,7 @@ test("setup requires Swarm workers to edit and run verification commands", async
     [shellOnlyFor("allow"), swarm(runner), false],
     [shellOnlyFor("allow"), swarm("auto"), false],
     [shellOnlyFor("allow"), swarm(interrogator), true],
-    [{ plugins: [target], permission: { bash: "deny" } }, withRoles({ "swarm workers": ["auto"] }), false],
+    [{ plugins: [target], permissions: [shell("deny")] }, withRoles({ "swarm workers": ["auto"] }), false],
     [
       { plugins: [target], agents: { [runner]: { permissions: [{ action: "read", resource: "*", effect: "deny" }] } } },
       withRoles({ "swarm workers": [runner] }),
@@ -1367,16 +1354,6 @@ test("setup expands a leading ~ or $HOME in path rules the way OpenCode does bef
       bugFix,
       false,
     ],
-    [
-      {
-        plugins: [target],
-        agent: {
-          helper: { mode: "subagent", permission: { edit: { "*": "deny", "~/c": "allow", "$HOME/c": "deny" } } },
-        },
-      },
-      bugFix,
-      false,
-    ],
   ]);
 });
 
@@ -1450,7 +1427,7 @@ test("setup and repair refuse a plugin.use policy that keeps pstack from loading
   }
 });
 
-test("repair refuses a legacy reviewer whose ID comes from a substitution", async () => {
+test("repair refuses a reviewer ID that comes from a substitution", async () => {
   const dir = join(scratch, "substituted key");
   await mkdir(dir);
   await writeFile(join(dir, "name.txt"), `${reader}\n`);
@@ -1523,8 +1500,6 @@ test("setup refuses a substituted top-level key that names a field it reads or e
   const agent = { mode: "subagent", model: "fixture/reader" };
   for (const [name, value] of Object.entries({
     agents: { [reader]: agent },
-    agent: { other: agent },
-    mode: { focus: { prompt: "Focus." } },
     instructions: ["A.md"],
     plugins: [target],
   })) {
@@ -1850,7 +1825,8 @@ test("setup reads a custom agent's mode from its Markdown file", async () => {
 test("setup treats a new native definition after disabled as a fresh agent", async (t) => {
   const model = "fixture/reader";
   const disabled = { disabled: true, mode: "subagent", model };
-  for (const [label, id, settings, fields, mode, activeModel, error] of [
+  /** @type {[string, string, object, string, string, string?, RegExp?][]} */
+  const cases = [
     ["seat", runner, { disabled: true }, "disabled: false", "primary", undefined, /No enabled model/],
     ["custom", "helper", disabled, "disabled: false", "primary", undefined, /Set its mode/],
     ["omitted disabled", "helper", disabled, "description: Replacement", "primary", undefined, /Set its mode/],
@@ -1862,7 +1838,8 @@ test("setup treats a new native definition after disabled as a fresh agent", asy
       "subagent",
       "reader",
     ],
-  ]) {
+  ];
+  for (const [label, id, settings, fields, mode, activeModel, error] of cases) {
     await t.test(label, async () => {
       const name = join("agent reset", label);
       const dir = join(scratch, name);
@@ -1909,58 +1886,20 @@ test("setup merges Markdown agents the way OpenCode discovers them", async () =>
     ["markdown only", { "opencode.json": json(), ".opencode/agents/helper.md": "mode: primary" }, false],
     ["markdown deny", { "opencode.json": json(), ".opencode/agents/helper.md": deny }, false],
     [
-      "legacy tools",
-      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ntools:\n  edit: false" },
-      false,
-    ],
-    ["legacy steps", { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\nmaxSteps: 5" }, true],
-    [
-      "legacy one step",
-      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\nmaxSteps: 1" },
-      false,
-    ],
-    [
-      "legacy disable",
-      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ndisable: true" },
-      false,
-    ],
-    [
-      "legacy permission",
-      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\npermission:\n  edit: allow" },
+      "Markdown step limit",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\nsteps: 5" },
       true,
     ],
     [
-      "legacy shell deny",
-      { "opencode.json": json(), ".opencode/agents/helper.md": 'mode: subagent\npermission:\n  bash:\n    "*": deny' },
+      "Markdown shell deny",
+      { "opencode.json": json(), ".opencode/agents/helper.md": deny.replace("action: edit", "action: shell") },
       false,
     ],
     [
-      "legacy permission after tools",
+      "Markdown allow overrides JSON deny",
       {
-        "opencode.json": json(),
-        ".opencode/agents/helper.md": "mode: subagent\ntools:\n  write: false\npermission:\n  edit: allow",
-      },
-      true,
-    ],
-    [
-      "legacy mode folder",
-      { "opencode.json": json(), ".opencode/mode/helper.md": "mode: subagent\nmaxSteps: 5" },
-      false,
-    ],
-    [
-      "legacy fields in a V2 file",
-      {
-        "opencode.json": json(),
-        ".opencode/agents/helper.md":
-          "mode: subagent\nsystem: Help.\ndisable: true\nmaxSteps: 1\ntools:\n  edit: false",
-      },
-      true,
-    ],
-    [
-      "mixed fields",
-      {
-        "opencode.json": json(),
-        ".opencode/agents/helper.md": "mode: subagent\npermissions: []\ntools:\n  edit: false",
+        "opencode.json": json({ helper: { permissions: [{ action: "edit", resource: "*", effect: "deny" }] } }),
+        ".opencode/agents/helper.md": deny.replace("effect: deny", "effect: allow"),
       },
       true,
     ],
@@ -2058,7 +1997,7 @@ test("setup merges Markdown agents the way OpenCode discovers them", async () =>
     try {
       setup(file, input, "--preview", env);
     } catch ({ stderr }) {
-      assert.match(stderr, /cannot serve/, label);
+      assert.match(stderr, label === "mode folder" ? /Legacy agent file.*agents\// : /cannot serve/, label);
       accepted = false;
     }
     if (accepted !== expected) wrong.push(label);
@@ -2075,35 +2014,12 @@ test("setup refuses a model that a Markdown definition of the same seat override
     ["agents folder", `.opencode/agents/${runner}.md`, "model: fixture/old", "fixture/old"],
     ["no model", `.opencode/agents/${runner}.md`, "description: Runner", undefined],
     ["same model", `.opencode/agents/${runner}.md`, `model: ${plan.models[runner]}`, undefined],
-    ["V1 variant", `.opencode/agents/${runner}.md`, "model: fixture/reader\nvariant: high", "fixture/reader#high"],
-    [
-      "variant in a V2 file",
-      `.opencode/agents/${runner}.md`,
-      "model: fixture/reader\nvariant: high\ndisabled: false",
-      "fixture/reader#high",
-    ],
-    [
-      "variant beside a model variant",
-      `.opencode/agents/${runner}.md`,
-      "model: fixture/reader#low\nvariant: high",
-      "fixture/reader#low",
-      "fixture/reader#high",
-    ],
+    ["variant", `.opencode/agents/${runner}.md`, "model: fixture/reader#high", "fixture/reader#high"],
     [
       "same model and variant",
       `.opencode/agents/${runner}.md`,
-      "model: fixture/reader\nvariant: high",
+      "model: fixture/reader#high",
       undefined,
-      "fixture/reader#high",
-    ],
-    ["variant without a model", `.opencode/agents/${runner}.md`, "variant: high", undefined],
-    ["empty variant", `.opencode/agents/${runner}.md`, 'model: fixture/reader\nvariant: ""', undefined],
-    ["variant with a hash", `.opencode/agents/${runner}.md`, "model: fixture/reader\nvariant: a#b", undefined],
-    ["numeric variant", `.opencode/agents/${runner}.md`, "model: fixture/reader\nvariant: 3", undefined],
-    [
-      "variant in a V1 file",
-      `.opencode/agents/${runner}.md`,
-      "model: fixture/reader\nvariant: high\ntemperature: 0.2",
       "fixture/reader#high",
     ],
     ["expanded model", `.opencode/agents/${runner}.md`, "model: {providerID: fixture, model: old}", "fixture/old"],
@@ -2120,12 +2036,6 @@ test("setup refuses a model that a Markdown definition of the same seat override
       "model: {providerID: fixture, model: reader, variant: high}",
       undefined,
       "fixture/reader#high",
-    ],
-    [
-      "expanded model beside a variant",
-      `.opencode/agents/${runner}.md`,
-      "model: {providerID: fixture, model: reader}\nvariant: high",
-      undefined,
     ],
   ]) {
     const dir = join(scratch, "markdown model", label);
@@ -2260,7 +2170,7 @@ test("setup keeps a byte order mark that OpenCode accepts and rolls back to it",
   assert.equal((await api("agent")).find(({ id }) => id === reader).model.id, "reader");
 });
 
-test("setup refuses a non-boolean bareAliases but still repairs legacy reviewers", async () => {
+test("setup refuses a non-boolean bareAliases but still repairs native reviewer entries", async () => {
   const file = join(scratch, "invalid-aliases.json");
   const options = { bareAliases: "false", roleSeats: [reader] };
   const text = JSON.stringify({ plugins: [{ package: target, options }] });
