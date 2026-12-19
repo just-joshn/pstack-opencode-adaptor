@@ -13,57 +13,95 @@ type Model = Catalog[number]
 const knownEfforts = ["none", "minimal", ...levels, "max"]
 const rank = (effort: unknown) => knownEfforts.findIndex((level) => effort === level)
 
-const openaiCompatible = "@opencode/ai/providers/openai-compatible"
-const openaiPackages = new Set([
-  openaiCompatible,
-  "@opencode/ai/providers/openai-compatible/responses",
-  "@opencode/ai/providers/openai",
-  "@opencode/ai/providers/openai/chat",
-  "@opencode/ai/providers/openai/responses",
-])
+const compatibleResponses = "@opencode/ai/providers/openai-compatible/responses"
+type Fields = Record<string, unknown>
 
-function record(value: unknown) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
+function record(value: unknown): Fields | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Fields) : undefined
 }
 
-function mergedSettingsObject(modelValue: unknown, variantValue: unknown) {
-  if (variantValue === undefined) return record(modelValue)
-  const override = record(variantValue)
-  return override && { ...record(modelValue), ...override }
+function merge(base: Fields = {}, overlay: Fields = {}): Fields {
+  return {
+    ...base,
+    ...Object.fromEntries(
+      Object.entries(overlay)
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => {
+          const previous = Object.hasOwn(base, key) ? record(base[key]) : undefined
+          const next = record(value)
+          return [key, previous && next ? merge(previous, next) : value]
+        }),
+    ),
+  }
+}
+
+// undefined leaves the generated effort intact. -1 is a raw override we cannot rank.
+function nestedBodyRank(value: unknown, field: string, ...independent: string[]) {
+  if (value === undefined) return undefined
+  const fields = record(value)
+  if (!fields || Object.keys(fields).some((key) => key !== field && !independent.includes(key)))
+    return -1
+  return Object.hasOwn(fields, field) ? rank(fields[field]) : undefined
 }
 
 function effortRank(model: Model, variant?: Model["variants"][number], efforts?: Seat["efforts"]) {
-  const openai = openaiPackages.has(model.package ?? "")
-  const anthropic =
-    model.package === "@opencode/ai/providers/anthropic" ||
-    model.package === "@opencode/ai/providers/anthropic-compatible"
-  const body = { ...model.body, ...variant?.body }
-  for (const field of Object.keys(body)) {
-    if (openai && (field === "metadata" || field === "store")) continue
-    if (anthropic && field === "metadata") continue
-    if (
-      model.package === openaiCompatible &&
-      (field === "reasoning_effort" || field === "temperature" || field === "user")
-    )
-      continue
-    return -1
-  }
-  if (Object.hasOwn(body, "reasoning_effort")) return rank(body.reasoning_effort)
-
-  const settings = { ...model.settings, ...variant?.settings }
-  const nested = (field: string) =>
-    mergedSettingsObject(model.settings?.[field], variant?.settings?.[field])
+  const body = merge(model.body, variant?.body)
+  const settings = merge(model.settings, variant?.settings)
   let effort: unknown
-  if (openai) {
-    effort = settings.reasoningEffort
-  } else if (anthropic) {
-    const outputConfig = nested("output_config") ?? nested("outputConfig")
-    effort = settings.effort ?? outputConfig?.effort
-    if (effort == null && nested("thinking")?.type === "disabled") effort = "none"
-  } else if (model.package === "@opencode/ai/providers/google") {
-    effort = nested("thinkingConfig")?.thinkingLevel
+  switch (model.package) {
+    case "@opencode/ai/providers/openai-compatible":
+    case "@opencode/ai/providers/openai/chat": {
+      if (Object.hasOwn(body, "thinking") || Object.hasOwn(body, "reasoning")) return -1
+      if (Object.hasOwn(body, "reasoning_effort")) return rank(body.reasoning_effort)
+      effort = settings.reasoningEffort
+      break
+    }
+    case "@opencode/ai/providers/openai":
+    case "@opencode/ai/providers/openai/responses":
+    case compatibleResponses: {
+      if (Object.hasOwn(body, "thinking") || Object.hasOwn(body, "reasoning_effort")) return -1
+      const native = model.package !== compatibleResponses
+      const raw = native
+        ? nestedBodyRank(body.reasoning, "effort", "summary", "mode", "context")
+        : nestedBodyRank(body.reasoning, "effort", "summary")
+      if (raw !== undefined) return raw
+      if (native && record(settings.experimental)?.persistentReasoning !== undefined) return -1
+      effort = settings.reasoningEffort
+      break
+    }
+    case "@opencode/ai/providers/anthropic":
+    case "@opencode/ai/providers/anthropic-compatible": {
+      const outputConfig = record(settings.output_config ?? settings.outputConfig)
+      const thinking = record(settings.thinking)
+      effort = settings.effort ?? outputConfig?.effort
+      let type = thinking?.type
+      if (body.thinking !== undefined) {
+        const rawThinking = record(body.thinking)
+        if (
+          !rawThinking ||
+          Object.keys(rawThinking).some(
+            (key) => !["type", "display", "block_binding"].includes(key),
+          )
+        )
+          return -1
+        type = merge(thinking, rawThinking).type
+        if (type !== undefined && type !== "adaptive" && type !== "disabled") return -1
+      }
+      if (effort == null && type === "disabled") effort = "none"
+      const raw = nestedBodyRank(body.output_config, "effort", "format")
+      if (raw !== undefined) return raw
+      break
+    }
+    case "@opencode/ai/providers/google": {
+      const generation = record(body.generationConfig)
+      if (body.generationConfig !== undefined && !generation) return -1
+      const raw = nestedBodyRank(generation?.thinkingConfig, "thinkingLevel", "includeThoughts")
+      if (raw !== undefined) return raw
+      effort = record(settings.thinkingConfig)?.thinkingLevel
+      break
+    }
+    default:
+      if (Object.keys(body).length) return -1
   }
   const known = rank(effort)
   if (known >= 0) return known

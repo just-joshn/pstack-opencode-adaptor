@@ -68,6 +68,9 @@ const seats = [
   { model: "fixture-responses/worker#summary" },
   { model: "fixture-responses/worker#summary", target: "xhigh" },
   { model: "fixture-responses/worker#cleared", target: "medium" },
+  { model: "fixture-openai/worker#pro" },
+  { model: "fixture-openai/worker#fast" },
+  { model: "fixture-openai/worker#persistent", target: "medium" },
   { model: "fixture-anthropic/raw#maximum" },
   { model: "fixture-anthropic/raw#format", target: "high" },
   { model: "fixture-google/raw#low", target: "low" },
@@ -320,6 +323,22 @@ async function fixture(name, plugin, agents = {}) {
               },
             },
           },
+          "fixture-openai": {
+            package: "@opencode/ai/providers/openai",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              worker: {
+                variants: [
+                  { id: "pro", settings: { reasoningEffort: "max" }, body: { reasoning: { mode: "pro" } } },
+                  { id: "fast", settings: { reasoningEffort: "max" }, body: { service_tier: "priority" } },
+                  {
+                    id: "persistent",
+                    settings: { reasoningEffort: "max", experimental: { persistentReasoning: { deadline: "24h" } } },
+                  },
+                ],
+              },
+            },
+          },
           "fixture-anthropic": {
             package: "@opencode/ai/providers/anthropic",
             settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
@@ -337,7 +356,12 @@ async function fixture(name, plugin, agents = {}) {
                 body: { output_config: { effort: "max" }, top_p: 0.9 },
                 variants: [
                   { id: "maximum", body: { output_config: {} } },
-                  { id: "format", body: { output_config: { effort: "high" } } },
+                  {
+                    id: "format",
+                    body: {
+                      output_config: { effort: "high", format: { type: "json_schema", schema: { type: "object" } } },
+                    },
+                  },
                 ],
               },
             },
@@ -2897,6 +2921,12 @@ test("model planning keeps exact IDs and respects verified variant effort", asyn
     { model: "fixture-responses/worker#safe" },
     {
       model: "fixture-responses/worker#cleared",
+      issue: "Confirm the selected variant's effort before changing its budget.",
+    },
+    { model: "fixture-openai/worker#pro", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture-openai/worker#fast", issue: "Choose an effort at or below xhigh." },
+    {
+      model: "fixture-openai/worker#persistent",
       issue: "Confirm the selected variant's effort before changing its budget.",
     },
     { model: "fixture-anthropic/raw#maximum", issue: "Choose an effort at or below xhigh." },
