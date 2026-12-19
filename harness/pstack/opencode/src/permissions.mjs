@@ -95,7 +95,6 @@ function advance({ rules }, state, char) {
   )
 }
 
-// A resource passes when no layer's last matching rule denies it.
 function allows({ layers, rules }, state) {
   const effects = layers.map(() => "allow")
   for (const [i, { pattern, effect, layer }] of rules.entries())
