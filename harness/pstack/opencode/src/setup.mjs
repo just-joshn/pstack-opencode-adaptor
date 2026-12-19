@@ -471,8 +471,10 @@ function setup() {
     if (Object.keys(plan.roles).length !== roles.length) throw new Error("Unexpected role")
     for (const [id, model] of Object.entries(plan.models)) {
       if (!selected.has(id)) throw new Error(`Unexpected model override: ${id}`)
+      literal((isReviewer(id) ? reviewers : native)[id], (name) => ["model", "mode"].includes(name))
       const all = expanded((isReviewer(id) ? reviewers : native)[id] ?? {}, base).mode === "all"
-      if (isReviewer(id)) reviewers[id] = { ...reviewers[id], model, ...(!all && { mode: "subagent" }) }
+      if (isReviewer(id))
+        reviewers[id] = { ...reviewers[id], model, ...(!all && { mode: "subagent" }) }
       else {
         if (!all) set(["agents", id, "mode"], "subagent")
         set(["agents", id, "model"], model)
