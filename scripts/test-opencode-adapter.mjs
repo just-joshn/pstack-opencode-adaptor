@@ -930,6 +930,66 @@ test("setup refuses workers that cannot read pstack's instructions or reach work
   });
 });
 
+test("setup refuses selected legacy definitions without publishing", async (t) => {
+  const prose = "pstack/poteto-agent/prose";
+  const prosePlan = withRoles({ "judgment and prose": [prose] }, { ...plan.models, [prose]: "fixture/reader" });
+  const helperPlan = withRoles({ "bug-fix": ["helper"] });
+  const legacy = { model: "fixture/reader", maxSteps: 6, tools: { write: false, bash: false } };
+  for (const [label, config, input, field, correction, markdown] of [
+    ["writer map", { agent: { [prose]: legacy } }, prosePlan, `agent.${prose}`, "agents"],
+    [
+      "expanded model in legacy map",
+      { agent: { helper: { mode: "subagent", model: { providerID: "fixture", model: "reader" } } } },
+      helperPlan,
+      "agent.helper",
+      "agents",
+    ],
+    [
+      "legacy alongside native definition",
+      { mode: { [prose]: legacy }, agents: { [prose]: { mode: "subagent" } } },
+      prosePlan,
+      `mode.${prose}`,
+      "agents",
+    ],
+    ["writer fields", { agents: { [prose]: legacy } }, prosePlan, "maxSteps", "native"],
+    ["root rules", { permission: { edit: "deny" } }, plan, "permission", "permissions"],
+    ["root tools", { tools: { write: false } }, plan, "tools", "permissions"],
+    [
+      "Markdown fields",
+      {},
+      prosePlan,
+      "tools",
+      "native",
+      `---\nname: ${prose}\nmode: subagent\ntools:\n  write: false\n---\nWork.`,
+    ],
+  ]) {
+    await t.test(label, async () => {
+      const dir = join(scratch, "unsupported setup input", label);
+      const file = join(dir, "opencode.json");
+      const rule = join(dir, "rules/pstack-models.md");
+      const agent = join(dir, ".opencode/agents/writer.md");
+      await mkdir(dirname(rule), { recursive: true });
+      await writeFile(rule, "previous roles\n");
+      if (markdown) {
+        await mkdir(dirname(agent), { recursive: true });
+        await writeFile(agent, markdown);
+      }
+      const text = JSON.stringify({ plugins: [target], ...config });
+      await writeFile(file, text);
+      for (const action of ["--preview", "--apply"]) {
+        assert.throws(
+          () => setup(file, input, action),
+          ({ stderr }) => [markdown ? agent : file, field, correction].every((part) => stderr.includes(part)),
+          action,
+        );
+        assert.equal(await readFile(file, "utf8"), text);
+        assert.equal(await readFile(rule, "utf8"), "previous roles\n");
+        if (markdown) assert.equal(await readFile(agent, "utf8"), markdown);
+      }
+    });
+  }
+});
+
 test("setup refuses writers that OpenCode denies through a V1 map or built-in defaults", async () => {
   const legacy = { mode: "subagent", model: "fixture/reader" };
   const helper = withRoles({ "bug-fix": ["helper"] });
