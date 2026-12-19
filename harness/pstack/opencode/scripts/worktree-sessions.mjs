@@ -48,11 +48,13 @@ function note(tree, found) {
     tree.last = found;
 }
 
+const pathStart = /(?<=(?:^|[\s"'`([{<>=:;,!?*“‘]|(?<!\\)(?:\\\\)*\\[bfnrt])(?:file:\/\/)?)/iy;
 function mentions(text, tree) {
   return [tree.path, tree.real].some((path) => {
     const needle = JSON.stringify(path).slice(1, -1);
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
-      if (namedAt(text, at, path)) return true;
+      pathStart.lastIndex = at;
+      if (pathStart.test(text) && namedAt(text, at, path)) return true;
     }
     return false;
   });
