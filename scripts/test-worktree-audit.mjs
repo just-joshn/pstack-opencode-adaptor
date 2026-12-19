@@ -55,13 +55,21 @@ function fixture(name = "wt") {
   return { dir, repo, wt, bin };
 }
 
-function stubOpencode(fx, reply = page()) {
+function stubOpencode(fx, reply = page(), transcripts = {}) {
   const stub = `#!/usr/bin/env node
 const { appendFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(fx.dir, "calls.log"))}, JSON.stringify(args) + "\\n");
-if (!args.includes("session.list")) process.exit(1);
 const param = (k) => args.map((a) => a.startsWith(k + "=") ? a.slice(k.length + 1) : null).find((v) => v !== null);
+const transcripts = ${JSON.stringify(transcripts)};
+for (const [operation, key] of [["session.message.list", "messages"], ["session.inbox.list", "inbox"]]) {
+  if (!args.includes(operation)) continue;
+  const data = transcripts[param("sessionID")]?.[key] ?? [];
+  if (data === "fail") process.exit(1);
+  process.stdout.write(JSON.stringify(key === "inbox" ? { data } : { data, cursor: { previous: null, next: null } }));
+  process.exit(0);
+}
+if (!args.includes("session.list")) process.exit(1);
 const reply = ${JSON.stringify(reply)};
 if (reply === "fail") process.exit(1);
 if (typeof reply === "string") { process.stdout.write(reply); process.exit(0); }
@@ -217,6 +225,41 @@ test("a sibling worktree sharing a name prefix does not lend its sessions", () =
   assert.equal(r.BUCKET, "safe");
 });
 
+test("a recent session elsewhere that names a path in the worktree marks it recent", () => {
+  for (const key of ["messages", "inbox"]) {
+    const fx = fixture("wt 1");
+    const text = { type: "user", payload: { text: `Review ${join(fx.wt, "a.txt")}` } };
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [text] } });
+    const r = audit(fx);
+    assert.equal(r.SESSION, "ses_main", key);
+    assert.equal(r.BUCKET, "verify-recent-chat", key);
+  }
+});
+
+test("a session elsewhere that names only a sibling path leaves the worktree alone", () => {
+  const fx = fixture();
+  const text = { type: "user", payload: { text: `Review ${fx.wt}-2/a.txt and ${fx.wt}.bak` } };
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: [text] } });
+  const r = audit(fx);
+  assert.equal(r.LAST_CHAT, "none");
+  assert.equal(r.BUCKET, "safe");
+});
+
+test("unreadable messages from a recent session elsewhere leave the worktree unverified", () => {
+  const fx = fixture();
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: "fail" } });
+  const r = audit(fx);
+  assert.equal(r.LAST_CHAT, "unknown");
+  assert.equal(r.BUCKET, "verify-unknown-chat");
+});
+
+test("an old idle session elsewhere is not read", () => {
+  const fx = fixture();
+  stubOpencode(fx, page(session("ses_main", fx.repo, old())), { ses_main: { messages: "fail" } });
+  assert.equal(audit(fx).BUCKET, "safe");
+  assert.equal(readFileSync(join(fx.dir, "calls.log"), "utf8").trim().split("\n").length, 1);
+});
+
 test("a linked child session on a later page still marks the worktree recent", () => {
   const fx = fixture();
   stubOpencode(
@@ -310,5 +353,7 @@ test("the cleanup playbook protects untracked output and unknown session evidenc
   assert.match(text, /untracked:N/);
   assert.match(text, /verify-unknown-chat/);
   assert.match(text, /OpenCode session/);
-  assert.doesNotMatch(text, /worktree remove --force|rm -rf/);
+  assert.doesNotMatch(text, /rm -rf/);
+  assert.match(text, /Add `--force` only for a `wip:N` or `untracked:N` worktree the user approved/);
+  assert.equal(text.match(/--force/g).length, 1);
 });
