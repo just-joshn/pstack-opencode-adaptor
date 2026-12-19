@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto"
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -52,13 +54,13 @@ function contents(path, base) {
 }
 
 function expanded(data, base) {
-  return JSON.parse(JSON.stringify(data), (_, value) =>
-    typeof value === "string"
-      ? value
-          .replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
-          .replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
-      : value,
-  )
+  return JSON.parse(JSON.stringify(data), (_, value) => {
+    if (typeof value !== "string") return value
+    const env = value.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
+    // OpenCode replaces an unset variable with an empty string and still loads the config.
+    if (!env && value) return undefined
+    return env.replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
+  })
 }
 
 function config(text, base) {
@@ -93,7 +95,9 @@ function replace(path, before, after) {
   if (before === after) return
   const temp = `${path}.${randomUUID()}.tmp`
   try {
+    const mode = statSync(path, { throwIfNoEntry: false })?.mode ?? 0o600
     writeFileSync(temp, after, { flag: "wx", mode: 0o600 })
+    chmodSync(temp, mode & 0o777)
     if (read(path) !== before) throw new Error(`File changed during setup: ${path}`)
     renameSync(temp, path)
   } finally {
@@ -131,11 +135,24 @@ const wildcard = (pattern, value) =>
     process.platform === "win32" ? "i" : "",
   ).test(value)
 
-function mode(id, agent) {
+// A Markdown agent merges with the agents entry of the same ID, so its mode applies when the entry has none.
+function markdownMode(id, base) {
+  for (const root of [base, join(base, ".opencode")]) {
+    for (const folder of ["agents", "agent"]) {
+      const header = contents(join(root, folder, `${id}.md`), base).match(
+        /^---\r?\n([\s\S]*?)\r?\n---/,
+      )
+      const found = header?.[1].match(/^mode:\s*["']?(primary|subagent|all)["']?\s*$/m)
+      if (found) return found[1]
+    }
+  }
+}
+
+function mode(id, agent, base) {
   if (isReviewer(id)) return "subagent"
   if (agent?.mode) return agent.mode
   if (Object.hasOwn(builtins, id)) return builtins[id].mode
-  return agent && !id.startsWith("pstack/") ? "primary" : "subagent"
+  return agent && !id.startsWith("pstack/") ? (markdownMode(id, base) ?? "primary") : "subagent"
 }
 
 const blanket = (resource) =>
@@ -172,13 +189,13 @@ function toolPolicies(effective, action) {
   })
 }
 
-function checkRole(role, id, agent, effective) {
+function checkRole(role, id, agent, effective, base) {
   const permissions = effective.permissions ?? []
   const fail = (fix) => {
     throw new Error(`${id} cannot serve ${role}. ${fix}`)
   }
   if (agent?.disabled) fail("Enable it or choose another agent.")
-  if (mode(id, agent) === "primary") fail('Set its mode to "subagent" or "all".')
+  if (mode(id, agent, base) === "primary") fail('Set its mode to "subagent" or "all".')
   if (agent?.steps === 1) fail("Allow at least two steps so it can call tools.")
   if (role === "arena cross-judge pool" && !isReviewer(id) && !aliases.includes(id))
     fail("Choose a pstack/readonly seat.")
@@ -193,11 +210,13 @@ function checkRole(role, id, agent, effective) {
 }
 
 function setup() {
-  const [file, target, action] = process.argv.slice(2)
-  if (!file || !target || !["--repair", "--preview", "--apply"].includes(action)) {
+  const [path, target, action] = process.argv.slice(2)
+  if (!path || !target || !["--repair", "--preview", "--apply"].includes(action)) {
     throw new Error("Usage: node setup.mjs <opencode.json(c)> <package> --preview|--apply|--repair")
   }
-  const base = dirname(file)
+  const base = dirname(path)
+  const linked = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
+  const file = linked ? realpathSync(path) : path
   const before = read(file)
   if (!before) throw new Error("Install pstack before configuring seats.")
   const { raw: current, effective } = config(before, base)
@@ -235,7 +254,7 @@ function setup() {
     )
   }
   for (const [id, settings] of Object.entries(native)) {
-    if (id !== expanded(id, base) && isReviewer(expanded(id, base)))
+    if (id !== expanded(id, base) && isReviewer(expanded(id, base) ?? ""))
       throw new Error(`Write the reviewer ID as a literal key, not a substitution: ${id}`)
     if (!isReviewer(id)) continue
     if (id !== readonlyAgent && !seatID.test(id)) throw new Error(`Invalid reviewer ID: ${id}`)
@@ -243,7 +262,7 @@ function setup() {
     reviewers[id] = settings
     set(["agents", id], undefined)
   }
-  const rule = resolve(dirname(file), "rules/pstack-models.md")
+  const rule = resolve(base, "rules/pstack-models.md")
   const checks = []
   let mapping
   if (action !== "--repair") {
@@ -296,7 +315,7 @@ function setup() {
     const agent = isReviewer(id)
       ? planned.plugins[index].options.readonlyAgents[id]
       : planned.agents?.[id]
-    checkRole(role, id, aliases.includes(id) ? undefined : agent, planned)
+    checkRole(role, id, aliases.includes(id) ? undefined : agent, planned, base)
   }
   if (action === "--preview") {
     console.log(mapping)
