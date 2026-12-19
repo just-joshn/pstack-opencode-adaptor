@@ -64,9 +64,13 @@ const param = (k) => args.map((a) => a.startsWith(k + "=") ? a.slice(k.length + 
 const transcripts = ${JSON.stringify(transcripts)};
 for (const [operation, key] of [["session.message.list", "messages"], ["session.inbox.list", "inbox"]]) {
   if (!args.includes(operation)) continue;
-  const data = transcripts[param("sessionID")]?.[key] ?? [];
-  if (data === "fail") process.exit(1);
-  process.stdout.write(JSON.stringify(key === "inbox" ? { data } : { data, cursor: { previous: null, next: null } }));
+  const transcript = transcripts[param("sessionID")];
+  const data = transcript?.[key] ?? [];
+  const res = key === "messages" && transcript?.messagePages
+    ? transcript.messagePages[Number(param("cursor") ?? 0)]
+    : key === "inbox" ? { data } : { data, cursor: { previous: null, next: null } };
+  if (data === "fail" || res === "fail" || res === undefined) process.exit(1);
+  process.stdout.write(JSON.stringify(res));
   process.exit(0);
 }
 if (!args.includes("session.list")) process.exit(1);
@@ -108,6 +112,7 @@ function auditRows(fx) {
     env: {
       PATH: `${fx.bin}:/usr/bin:/bin`,
       HOME: fx.dir,
+      TZ: "UTC",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
     },
@@ -486,9 +491,49 @@ test("unreadable messages from a recent session elsewhere leave the worktree unv
   assert.equal(r.BUCKET, "verify-unknown-chat");
 });
 
-test("an old idle session elsewhere is not read", () => {
+test("the newest historical match can come from a later message page", () => {
   const fx = fixture();
-  stubOpencode(fx, page(session("ses_main", fx.repo, old())), { ses_main: { messages: "fail" } });
+  const when = Date.parse("2020-01-01T12:00:00Z");
+  stubOpencode(
+    fx,
+    page(
+      session("ses_older", fx.repo, { updated: when - 86_400_000 }),
+      session("ses_match", fx.repo, { updated: when }),
+      session("ses_no_match", fx.repo, { updated: when + 86_400_000 }),
+    ),
+    {
+      ses_match: {
+        messagePages: pages([{ type: "user", text: "No mention" }], [{ type: "user", text: `Review ${fx.wt}` }]),
+      },
+      ses_older: { messages: "fail" },
+    },
+  );
+  const row = audit(fx);
+  assert.equal(row.LAST_CHAT, "2020-01-01");
+  assert.equal(row.SESSION, "ses_match");
+  assert.equal(row.BUCKET, "safe");
+  assert.doesNotMatch(readFileSync(join(fx.dir, "calls.log"), "utf8"), /sessionID=ses_older/);
+});
+
+test("an unreadable historical page leaves the worktree unverified", () => {
+  const fx = fixture();
+  const [first] = pages([], []);
+  stubOpencode(fx, page(session("ses_main", fx.repo, old())), {
+    ses_main: { messagePages: [first, "fail"] },
+  });
+  const row = audit(fx);
+  assert.equal(row.LAST_CHAT, "unknown");
+  assert.equal(row.BUCKET, "verify-unknown-chat");
+});
+
+test("an old idle session elsewhere is not read once a newer match proves the result", () => {
+  const fx = fixture();
+  const time = old();
+  stubOpencode(
+    fx,
+    page(session("ses_main", fx.repo, time), session("ses_newer", fx.wt, { ...time, updated: time.updated + 1000 })),
+    { ses_main: { messages: "fail" } },
+  );
   assert.equal(audit(fx).BUCKET, "safe");
   assert.equal(readFileSync(join(fx.dir, "calls.log"), "utf8").trim().split("\n").length, 1);
 });
