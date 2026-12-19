@@ -62,6 +62,16 @@ const seats = [
   { model: "fixture/body-ceiling#unknown", target: "medium" },
   { model: "fixture/body-user#maximum" },
   { model: "fixture/body-user#maximum", target: "xhigh" },
+  { model: "fixture/body-top-p#maximum" },
+  { model: "fixture/body-top-p#raw", efforts: { raw: "low" } },
+  { model: "fixture/body-top-p#maximum", target: "xhigh" },
+  { model: "fixture-responses/worker#summary" },
+  { model: "fixture-responses/worker#summary", target: "xhigh" },
+  { model: "fixture-responses/worker#cleared", target: "medium" },
+  { model: "fixture-anthropic/raw#maximum" },
+  { model: "fixture-anthropic/raw#format", target: "high" },
+  { model: "fixture-google/raw#low", target: "low" },
+  { model: "fixture-google/raw#budget", target: "low" },
 ];
 let scratch;
 let server;
@@ -273,6 +283,14 @@ async function fixture(name, plugin, agents = {}) {
                   { id: "maximum", settings: { reasoningEffort: "max" } },
                 ],
               },
+              "body-top-p": {
+                body: { top_p: 0.9 },
+                variants: [
+                  { id: "low", settings: { reasoningEffort: "low" } },
+                  { id: "maximum", settings: { reasoningEffort: "max" } },
+                  { id: "raw", body: { reasoning_effort: "max", top_p: 0.8 } },
+                ],
+              },
               disabled: { disabled: true },
             },
           },
@@ -285,6 +303,20 @@ async function fixture(name, plugin, agents = {}) {
               safe: {
                 body: { store: false },
                 variants: [{ id: "raw", settings: { reasoningEffort: "high" }, body: { reasoning_effort: "medium" } }],
+              },
+            },
+          },
+          "fixture-responses": {
+            package: "@opencode/ai/providers/openai-compatible/responses",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            body: { reasoning: { effort: "max" }, top_p: 0.9 },
+            models: {
+              worker: {
+                variants: [
+                  { id: "summary", settings: { reasoningEffort: "medium" }, body: { reasoning: { summary: "auto" } } },
+                  { id: "safe", body: { reasoning: { effort: "high" } } },
+                  { id: "cleared", body: { reasoning: null } },
+                ],
               },
             },
           },
@@ -301,6 +333,13 @@ async function fixture(name, plugin, agents = {}) {
                 modelID: "claude-opus-4-6",
                 capabilities: { reasoning: { supported: true, effort: ["high"], toggle: true } },
               },
+              raw: {
+                body: { output_config: { effort: "max" }, top_p: 0.9 },
+                variants: [
+                  { id: "maximum", body: { output_config: {} } },
+                  { id: "format", body: { output_config: { effort: "high" } } },
+                ],
+              },
             },
           },
           "fixture-google": {
@@ -308,6 +347,14 @@ async function fixture(name, plugin, agents = {}) {
             settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
             models: {
               "gemini-3-pro-preview": { capabilities: { reasoning: { supported: true, effort: ["low", "high"] } } },
+              raw: {
+                settings: { thinkingConfig: { thinkingLevel: "high" } },
+                body: { generationConfig: { topP: 0.9, thinkingConfig: { thinkingLevel: "low" } } },
+                variants: [
+                  { id: "low", body: { generationConfig: { thinkingConfig: { includeThoughts: true } } } },
+                  { id: "budget", body: { generationConfig: { thinkingConfig: { thinkingBudget: 32000 } } } },
+                ],
+              },
             },
           },
         },
@@ -2843,6 +2890,22 @@ test("model planning keeps exact IDs and respects verified variant effort", asyn
     },
     { model: "fixture/body-user#maximum", issue: "Choose an effort at or below xhigh." },
     { model: "fixture/body-user#low" },
+    { model: "fixture/body-top-p#maximum", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/body-top-p#raw", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture/body-top-p#low" },
+    { model: "fixture-responses/worker#summary", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture-responses/worker#safe" },
+    {
+      model: "fixture-responses/worker#cleared",
+      issue: "Confirm the selected variant's effort before changing its budget.",
+    },
+    { model: "fixture-anthropic/raw#maximum", issue: "Choose an effort at or below xhigh." },
+    { model: "fixture-anthropic/raw#format" },
+    { model: "fixture-google/raw#low" },
+    {
+      model: "fixture-google/raw#budget",
+      issue: "Confirm the selected variant's effort before changing its budget.",
+    },
   ]);
 });
 
