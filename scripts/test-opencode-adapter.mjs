@@ -1096,6 +1096,34 @@ test("setup refuses a substituted top-level key that names a field it reads or e
   }
 });
 
+test("setup refuses to give a model to a seat whose agents key is a substitution", async () => {
+  const dir = join(scratch, "substituted seat");
+  await mkdir(dir);
+  await writeFile(join(dir, "name"), `${runner}\n`);
+  const file = join(dir, "opencode.json");
+  const settings = {
+    mode: "subagent",
+    model: "fixture/old",
+    permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+  };
+  for (const [agents, key, env] of [
+    [{ "{file:name}": settings }, "{file:name}", {}],
+    [{ "{env:PSTACK_PROBE_ID}": settings }, "{env:PSTACK_PROBE_ID}", { PSTACK_PROBE_ID: runner }],
+    [{ [runner]: { mode: "subagent", model: "fixture/old" }, "{file:name}": { mode: "subagent" } }, "{file:name}", {}],
+  ]) {
+    const text = JSON.stringify({ plugins: [target], agents });
+    for (const action of ["--preview", "--apply"]) {
+      await writeFile(file, text);
+      assert.throws(
+        () => setup(file, plan, action, env),
+        ({ stderr }) => stderr.includes(key) && stderr.includes(`"${runner}"`) && /literal/.test(stderr),
+        JSON.stringify({ key, action }),
+      );
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+});
+
 test("setup refuses a reviewer in the legacy agent or mode map and keeps other legacy entries", async () => {
   const dir = join(scratch, "legacy maps");
   await mkdir(dir);
