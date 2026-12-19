@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { json } from "node:stream/consumers";
@@ -976,7 +977,7 @@ test("setup keeps JSONC comments on the pstack options it leaves unchanged", asy
     "/* seat comment */",
     "// reviewer prompt",
   ];
-  const parse = (saved) => JSON.parse(saved.replace(/\/\*.*?\*\/|\/\/.*$/gm, ""));
+  const { parse } = createRequire(new URL("package.json", pkg))("jsonc-parser");
   for (const { input, action } of [
     { input: {}, action: "--repair" },
     { input: plan, action: "--apply" },
@@ -1011,6 +1012,19 @@ test("setup keeps JSONC comments on the pstack options it leaves unchanged", asy
   const trailing = await readFile(file, "utf8");
   assert.match(trailing, /"bareAliases": ?false \/\* keep bare names \*\//);
   assert.deepEqual(parse(trailing).plugins[0].options.roleSeats, [runner, reader]);
+
+  for (const comma of ["", ","]) {
+    await writeFile(
+      file,
+      `{"plugins":[{"package":${JSON.stringify(target)},"options":{"roleSeats":[
+        ${JSON.stringify(runner)}${comma} // keep the runner pinned
+      ]}}]}\n`,
+    );
+    setup(file, plan, "--apply");
+    const appended = await readFile(file, "utf8");
+    assert.ok(appended.includes(`${JSON.stringify(runner)}, // keep the runner pinned`));
+    assert.deepEqual(parse(appended).plugins[0].options.roleSeats, [runner, reader]);
+  }
 });
 
 test("setup reads a custom agent's mode from its Markdown file", async () => {
