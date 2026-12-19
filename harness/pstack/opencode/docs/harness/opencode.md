@@ -141,7 +141,7 @@ Run `node "<pstack>/src/setup.mjs" "<config>/opencode.jsonc" "<exact package str
 }
 ```
 
-For an existing installation, `--repair` takes no input. It moves reviewers from `agents` into the matching plugin entry without changing the role rule or registering new seats. If a reviewer appears in `agent` or `mode`, [convert the V1 settings to V2](https://opencode.ai/docs/migrate-v1/#agents-and-modes) first. Rename or remove independent Markdown reviewers. Setup never rewrites agent files. Convert any selected [V1 agent file](https://opencode.ai/docs/migrate-v1/#agent-files) that uses legacy tool or permission settings before preview.
+For an existing installation, `--repair` takes no input. It moves reviewers from `agents` into the matching plugin entry without changing the role rule or registering new seats. If a reviewer appears in `agent` or `mode`, [convert the V1 settings to V2](https://opencode.ai/docs/migrate-v1/#agents-and-modes) first. Rename or remove independent Markdown reviewers. Setup never rewrites agent files. It reads a selected [V1 agent file](https://opencode.ai/docs/migrate-v1/#agent-files) through the same translation OpenCode applies, so conversion is optional.
 
 For one reviewer the plugin entry looks like this:
 
