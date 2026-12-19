@@ -19,7 +19,16 @@ import { ConfigModel } from "@opencode/schema/config/model"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Schema } from "effect"
-import { applyEdits, modify, parseTree, getNodeValue } from "jsonc-parser"
+import {
+  applyEdits,
+  createScanner,
+  findNodeAtLocation,
+  format,
+  getNodeValue,
+  modify,
+  parseTree,
+  SyntaxKind,
+} from "jsonc-parser"
 import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
 import { allowsNonemptyResource, wildcard } from "./permissions.mjs"
@@ -51,7 +60,6 @@ function expanded(data, base) {
   return JSON.parse(JSON.stringify(data), function (_, value) {
     if (typeof value !== "string") return value
     const env = value.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
-    // OpenCode replaces an unset variable with an empty string, drops the invalid setting and keeps array items.
     if (!env && value && !Array.isArray(this)) return undefined
     return env.replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
   })
@@ -363,8 +371,8 @@ function setup() {
   }
   const native = current.agents ?? {}
   let text = before
+  const formattingOptions = { insertSpaces: true, tabSize: 2 }
   const set = (path, value, getInsertionIndex) => {
-    const formattingOptions = { insertSpaces: true, tabSize: 2 }
     text = applyEdits(text, modify(text, path, value, { formattingOptions, getInsertionIndex }))
   }
   for (const [id, settings] of Object.entries(native)) {
@@ -425,7 +433,28 @@ function setup() {
     throw new Error("Invalid reviewer settings")
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  // Edit only the changed nodes and insert new keys first, so JSONC comments stay beside unchanged settings.
+  // jsonc-parser's append edit puts the new item before comments on the old last item.
+  const appendItems = (path, items) => {
+    const array = findNodeAtLocation(parseTree(text), path)
+    const last = array.children.at(-1)
+    const edits = []
+    let trailingComma = false
+    if (last) {
+      const end = last.offset + last.length
+      const scanner = createScanner(text, true)
+      scanner.setPosition(end)
+      trailingComma = scanner.scan() === SyntaxKind.CommaToken
+      if (!trailingComma) edits.push({ offset: end, length: 0, content: "," })
+    }
+    edits.push({
+      offset: array.offset + array.length - 1,
+      length: 0,
+      content: items.map((item) => JSON.stringify(item)).join(",") + (trailingComma ? "," : ""),
+    })
+    const edited = applyEdits(text, edits)
+    const range = { offset: array.offset, length: array.length + edited.length - text.length }
+    text = applyEdits(edited, format(edited, range, formattingOptions))
+  }
   const merge = (path, before, after) => {
     if (same(before, after)) return
     if (record(before) && record(after)) {
@@ -436,7 +465,7 @@ function setup() {
       Array.isArray(after) &&
       same(before, after.slice(0, before.length))
     ) {
-      for (const item of after.slice(before.length)) set([...path, -1], item)
+      appendItems(path, after.slice(before.length))
     } else set(path, after, () => 0)
   }
   if (typeof entry === "string") set(["plugins", index], { package: target, options: updated })
