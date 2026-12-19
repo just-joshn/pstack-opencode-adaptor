@@ -88,6 +88,28 @@ const nativeChatModels = {
   moonshotai: "kimi-k3.1-pro",
   deepseek: "deepseek-v4-pro",
 };
+const nativeGatewayMaxModels = {
+  "amazon-bedrock/global.openai.gpt-6.3-astra": "xhigh",
+  "amazon-bedrock/us.zai.glm-5.4": "high",
+  "amazon-bedrock/us.anthropic.claude-fable-5-2": "xhigh",
+  "amazon-bedrock/openai.gpt-6.3-astra": "xhigh",
+  "vercel/deepseek/deepseek-v4.1-flash-1214-fast": "high",
+  "vercel/anthropic/claude-fable-5.2-fast": "xhigh",
+};
+const nativeEffortAliases = {
+  "openai-compatible-responses": "reasoningEffort",
+  "azure/chat": "reasoningEffort",
+  "azure/responses": "reasoningEffort",
+  "google-vertex/chat": "reasoningEffort",
+  "google-vertex/responses": "reasoningEffort",
+  "google-vertex/messages": "effort",
+};
+const nativeHighModels = [
+  "google/gemini-helium",
+  "xai/grok-4.7",
+  "groq/qwen/qwen3.8-27b",
+  "cohere/north-mini-code-1.0",
+];
 const mixedEffortCases = [
   [{ model: "fixture/body-ceiling#mixed" }, { issue: cap }],
   [{ model: "fixture/body-ceiling-generated#mixed" }, { issue: cap }],
@@ -124,7 +146,37 @@ const mixedEffortCases = [
   [{ model: "fixture-deepseek/worker#minimal", target: "low" }, {}],
   [{ model: "fixture-deepseek/worker#disabled" }, {}],
   [{ model: "fixture-deepseek/worker#confirmed", target: "medium", efforts: { confirmed: "medium" } }, {}],
+  [{ model: "openrouter/reasoner#max", efforts: { max: "low" } }, { issue: cap }],
+  [{ model: "openrouter/reasoner#max", target: "xhigh" }, { model: "openrouter/reasoner#xhigh" }],
+  [{ model: "openrouter/overlay" }, { issue: cap }],
+  [{ model: "openrouter/overlay#raw", target: "xhigh" }, { model: "openrouter/overlay#override" }],
+  [{ model: "openrouter/overlay#cleared" }, {}],
+  [{ model: "openrouter/overlay#cleared", target: "xhigh" }, { issue: confirmEffort }],
+  [{ model: "openrouter/overlay#field-cleared", target: "xhigh" }, { issue: confirmEffort }],
+  [{ model: "openrouter/overlay#mixed-max" }, { issue: cap }],
+  [{ model: "openrouter/overlay#mixed", target: "xhigh", efforts: { mixed: "low" } }, { issue: confirmEffort }],
+  [{ model: "openrouter/budget#tokens", target: "xhigh", efforts: { tokens: "high" } }, { issue: confirmEffort }],
+  [{ model: "openrouter/reasoner#mixed-flat", target: "xhigh" }, { issue: confirmEffort }],
+  ...Object.keys(nativeEffortAliases).flatMap((route) => {
+    const model = `fixture-${route.replace("/", "-")}/worker`;
+    return [
+      [{ model: `${model}#max` }, { issue: cap }],
+      [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#xhigh` }],
+    ];
+  }),
+  ...Object.entries(nativeGatewayMaxModels).flatMap(([model, variant]) => [
+    [{ model: `${model}#max` }, { issue: cap }],
+    [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#${variant}` }],
+  ]),
+  ...nativeHighModels.map((model) => [{ model, target: "high" }, { model: `${model}#high` }]),
+  [{ model: "fixture-bedrock/routed#overlay", target: "xhigh" }, { model: "fixture-bedrock/routed#overlay" }],
+  [{ model: "fixture-bedrock/routed#clear", target: "xhigh" }, { issue: confirmEffort }],
+  [{ model: "fixture-vercel/messages" }, { issue: cap }],
+  [{ model: "fixture-vercel/responses", target: "xhigh" }, { model: "fixture-vercel/responses#xhigh" }],
+  [{ model: "fixture-vercel/chat", target: "xhigh" }, { model: "fixture-vercel/chat#xhigh" }],
 ];
+const claudeMax = "claude-agent/haiku#max";
+const claudeEffortPrompt = "Verify the Claude fixture effort.";
 let scratch;
 let server;
 const requests = [];
@@ -133,6 +185,21 @@ const provider = createServer(async (request, response) => {
   requests.push(body);
   response.writeHead(200, { "Content-Type": "text/event-stream" });
   const last = body.messages.at(-1);
+  if (last.role === "user" && last.content === claudeEffortPrompt) {
+    const code = `const plan = await tools.pstack.model_plan({
+      seats: [{ model: "${claudeMax}" }, { model: "${claudeMax}", target: "high" }],
+    });
+    console.log("PLAN_BEGIN" + JSON.stringify(plan) + "PLAN_END")`;
+    const call = {
+      index: 0,
+      id: "call_claude_plan",
+      type: "function",
+      function: { name: "execute", arguments: JSON.stringify({ code }) },
+    };
+    const choice = { index: 0, delta: { tool_calls: [call] }, finish_reason: "tool_calls" };
+    response.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
+    return;
+  }
   if (last.role === "user" && last.content.startsWith("Delegate the writer probe to ")) {
     const agent = last.content.slice("Delegate the writer probe to ".length);
     const skill = fileURLToPath(new URL("skills/poteto-mode/", pkg));
@@ -496,6 +563,83 @@ async function fixture(name, plugin, agents = {}) {
                   { id: "disabled", settings: { reasoningEffort: "max" }, body: { thinking: { type: "disabled" } } },
                   { id: "confirmed", body: { thinking: { type: "enabled" } } },
                 ],
+              },
+            },
+          },
+          openrouter: {
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              reasoner: {
+                modelID: "openai/gpt-6.1-sol",
+                variants: [{ id: "mixed-flat", settings: { reasoning: { effort: "low" }, reasoningEffort: "high" } }],
+              },
+              overlay: {
+                settings: { reasoning: { effort: "high", exclude: true } },
+                body: { reasoning: { effort: "max" }, top_p: 0.9 },
+                variants: [
+                  { id: "raw", settings: { reasoning: { effort: "low" } } },
+                  { id: "override", body: { reasoning: { effort: "xhigh" } } },
+                  { id: "cleared", body: { reasoning: null } },
+                  { id: "field-cleared", body: { reasoning: { effort: null } } },
+                  { id: "mixed-max", body: { reasoning: { fixture_metadata: "note" } } },
+                  { id: "mixed", body: { reasoning: { effort: "low", fixture_metadata: "note" } } },
+                ],
+              },
+              budget: {
+                variants: [{ id: "tokens", settings: { reasoning: { max_tokens: 4096 } } }],
+              },
+            },
+          },
+          ...Object.fromEntries(
+            Object.entries(nativeEffortAliases).map(([route, setting]) => [
+              `fixture-${route.replace("/", "-")}`,
+              {
+                package: `@opencode/ai/providers/${route}`,
+                settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+                models: {
+                  worker: { variants: ["xhigh", "max"].map((id) => ({ id, settings: { [setting]: id } })) },
+                },
+              },
+            ]),
+          ),
+          "amazon-bedrock": {
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture", auth: "bearer", region: "us-east-1" },
+          },
+          ...Object.fromEntries(
+            ["vercel", "google", "xai", "groq", "cohere"].map((id) => [
+              id,
+              { settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" } },
+            ]),
+          ),
+          "fixture-bedrock": {
+            package: "@opencode/ai/providers/amazon-bedrock",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture", auth: "bearer", region: "us-east-1" },
+            models: {
+              routed: {
+                modelID: "global.openai.gpt-6.3-astra",
+                settings: { effort: "max" },
+                variants: [
+                  { id: "overlay", body: { additionalModelRequestFields: { reasoning: { effort: "xhigh" } } } },
+                  { id: "clear", body: { additionalModelRequestFields: null } },
+                ],
+              },
+            },
+          },
+          "fixture-vercel": {
+            package: "@opencode/ai/providers/vercel-ai-gateway",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              messages: {
+                modelID: "deepseek/fixture",
+                settings: { effort: "low", reasoningEffort: "max" },
+              },
+              responses: {
+                modelID: "openai/gpt-fixture",
+                variants: [{ id: "xhigh", body: { reasoning: { effort: "xhigh" } } }],
+              },
+              chat: {
+                modelID: "meta/muse-fixture",
+                variants: [{ id: "xhigh", body: { reasoning_effort: "xhigh" } }],
               },
             },
           },
@@ -2748,15 +2892,27 @@ test("Claude Agent receives writer instructions without changing the saved promp
       policies: [
         { action: "provider.use", resource: "*", effect: "deny" },
         { action: "provider.use", resource: "claude-agent", effect: "allow" },
+        { action: "provider.use", resource: "fixture", effect: "allow" },
       ],
-      providers: { "claude-agent": { settings: { baseURL: "http://127.0.0.1:9" } } },
+      providers: {
+        "claude-agent": { settings: { baseURL: "http://127.0.0.1:9" } },
+        fixture: {
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture" },
+          models: { reader: {} },
+        },
+      },
       plugins: [{ package: target, options: { roleSeats: [customWriter] } }],
       agents: { [customWriter]: { system } },
     }),
   );
   const { api, stop } = await startOpenCode(directory, { claudePath });
   try {
-    const parent = await api("session", { location: { directory }, title: "Claude fixture parent" });
+    const parent = await api("session", {
+      location: { directory },
+      model: { providerID: "fixture", id: "reader" },
+      title: "Claude fixture parent",
+    });
     for (let i = 0; ; i++) {
       const plugins = await api("plugin");
       if (plugins.some(({ id, state }) => id === "pstack" && state.status === "active")) break;
@@ -2769,12 +2925,24 @@ test("Claude Agent receives writer instructions without changing the saved promp
       assert.ok(i < 120, "Fake Claude did not publish its model");
       await delay(100);
     }
+    await api(`session/${parent.id}/prompt`, { text: claudeEffortPrompt });
+    await api(`experimental/session/${parent.id}/wait`, {});
+    const result = requests.find(
+      ({ messages }) =>
+        messages.some(({ content }) => content === claudeEffortPrompt) && messages.at(-1).role === "tool",
+    );
+    const capture = result?.messages.at(-1).content.match(/PLAN_BEGIN(.*?)PLAN_END/);
+    assert.ok(capture, "Claude fixture did not receive the model plan");
+    const value = JSON.parse(capture[1]);
+    const decisions = typeof value === "string" ? JSON.parse(value) : value;
+    assert.deepEqual(decisions, [{ model: claudeMax, issue: cap }, { model: "claude-agent/haiku#high" }]);
+    const variant = decisions[1].model.split("#")[1];
     for (const agent of [defaultWriter, customWriter]) {
       const { id } = await api("session", {
         agent,
         location: { directory },
         parentID: parent.id,
-        model,
+        model: { ...model, variant },
         title: "Claude fixture writer",
       });
       const text = `Check the Claude fixture for ${agent}.`;
@@ -2787,6 +2955,7 @@ test("Claude Agent receives writer instructions without changing the saved promp
         .map(JSON.parse)
         .find(({ content }) => content.some((part) => part.text === text));
       assert.ok(request, `${agent} did not send a prompt to Claude`);
+      assert.ok(request.args.includes("--effort=high"), JSON.stringify(request.args));
       const prompt = [
         ...request.args,
         JSON.stringify(request.initialize),

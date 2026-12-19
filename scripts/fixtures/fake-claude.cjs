@@ -22,7 +22,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       response = {
         account: { tokenSource: "fixture" },
         claude_code_version: "2.1.301",
-        models: [{ value: "haiku", displayName: "Haiku" }],
+        models: [{ value: "haiku", displayName: "Haiku", supportedEffortLevels: ["low", "high", "max"] }],
         commands: [],
       };
     }
