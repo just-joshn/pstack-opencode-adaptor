@@ -32,7 +32,7 @@ import {
 import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
 import { allowsNonemptyResource, wildcard } from "./permissions.mjs"
-import { isReviewer, readonlyAgent, seatID } from "./seats.mjs"
+import { decodeReviewers, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const budgets = { small: "medium", medium: "high", large: "xhigh" }
 const planSchema = Schema.Struct({
@@ -56,11 +56,11 @@ function contents(path, base) {
   }
 }
 
-function expanded(data, base) {
+function expanded(data, base, keepEmpty = false) {
   return JSON.parse(JSON.stringify(data), function (_, value) {
     if (typeof value !== "string") return value
     const env = value.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
-    if (!env && value && !Array.isArray(this)) return undefined
+    if (!keepEmpty && !env && value && !Array.isArray(this)) return undefined
     return env.replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
   })
 }
@@ -396,18 +396,20 @@ function setup() {
   }
   const rule = resolve(base, "rules/pstack-models.md")
   const checks = []
+  const selected = new Set()
+  let models = {}
   let mapping
   if (action !== "--repair") {
     if (options.bareAliases !== undefined && typeof options.bareAliases !== "boolean") {
       throw new Error("pstack options.bareAliases must be a boolean (true or false).")
     }
     const plan = Schema.decodeUnknownSync(planSchema, strict)(JSON.parse(readFileSync(0, "utf8")))
+    models = plan.models
     const lines = [
       "# format: opencode-agents",
       "# defaults: 3",
       `# budget: ${plan.budget} (${budgets[plan.budget]})`,
     ]
-    const selected = new Set()
     for (const role of roles) {
       const ids = plan.roles[role]
       if (!ids?.length) throw new Error(`Missing choices for ${role}`)
@@ -430,17 +432,17 @@ function setup() {
         set(["agents", id, "model"], model)
       }
     }
-    for (const id of selected) {
-      const settings = isReviewer(id) ? reviewers[id] : native[id]
-      if (settings?.disabled || !(plan.models[id] ?? settings?.model))
-        throw new Error(`No enabled model for ${id}`)
-    }
     mapping = `${lines.join("\n")}\n`
     if (!current.instructions?.includes(rule)) set(["instructions", -1], rule)
   }
   const updated = { ...options, roleSeats: [...registered], readonlyAgents: reviewers }
-  if (Schema.decodeUnknownExit(agents, strict)(expanded(reviewers, base))._tag === "Failure")
-    throw new Error("Invalid reviewer settings")
+  // OpenCode passes plugin options with unset placeholders as empty strings.
+  const applied = decodeReviewers(expanded(reviewers, base, true))
+  for (const id of selected) {
+    const settings = isReviewer(id) ? applied[id] : native[id]
+    if (settings?.disabled || !(models[id] ?? settings?.model))
+      throw new Error(`No enabled model for ${id}`)
+  }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   // jsonc-parser's append edit puts the new item before comments on the old last item.
@@ -483,7 +485,7 @@ function setup() {
   const { effective: planned } = config(text, base)
   const local = localAgents(base, planned, checks)
   for (const [role, id] of checks) {
-    const agent = isReviewer(id) ? planned.plugins[index].options.readonlyAgents[id] : local.get(id)
+    const agent = isReviewer(id) ? applied[id] : local.get(id)
     checkRole(role, id, aliases.includes(id) ? undefined : agent, planned)
   }
   if (action === "--preview") {
