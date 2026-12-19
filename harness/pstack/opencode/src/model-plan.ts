@@ -14,7 +14,10 @@ const knownEfforts = ["none", "minimal", ...levels, "max"]
 const rank = (effort: unknown) => knownEfforts.findIndex((level) => effort === level)
 
 const compatibleResponses = "@opencode/ai/providers/openai-compatible/responses"
+const compatibleChat = "@opencode/ai/providers/openai-compatible"
+const anthropicMessages = "@opencode/ai/providers/anthropic"
 const deepseek = "@opencode/ai/providers/deepseek"
+const vercelGateway = "@opencode/ai/providers/vercel-ai-gateway"
 type Fields = Record<string, unknown>
 type EffortEvidence = { known: number; uncertain: boolean }
 
@@ -62,17 +65,81 @@ function deepSeekRank(effort: unknown) {
   return rank(effort === "ultra" ? "max" : effort)
 }
 
+function bedrockEffort(modelID: string, settings: Fields, body: Fields): EffortEvidence {
+  const overlay = body.additionalModelRequestFields
+  const raw = record(overlay)
+  if (overlay !== undefined && !raw) return { known: -1, uncertain: true }
+  const key = modelID.includes("anthropic")
+    ? "output_config"
+    : modelID.includes("openai.gpt-oss")
+      ? "reasoning_effort"
+      : modelID.includes("openai.") || modelID.includes("xai.")
+        ? "reasoning"
+        : "reasoningConfig"
+  const effortField = key === "reasoningConfig" ? "maxReasoningEffort" : "effort"
+  const generated =
+    key === "reasoning_effort"
+      ? settings.effort
+      : settings.effort === undefined
+        ? undefined
+        : { [effortField]: settings.effort }
+  const value = merge(merge({ [key]: settings[key] }, { [key]: generated }), raw)[key]
+  const thinking = record(raw?.thinking)
+  const configType = key === "reasoningConfig" ? record(value)?.type : undefined
+  const evidence =
+    key === "reasoning_effort"
+      ? { known: rank(value), uncertain: value !== undefined && rank(value) < 0 }
+      : nestedEffort(
+          -1,
+          value,
+          effortField,
+          ...(key === "reasoningConfig" ? ["type"] : key === "output_config" ? ["format"] : []),
+        )
+  return {
+    known: evidence.known,
+    uncertain:
+      evidence.uncertain ||
+      (configType !== undefined && configType !== "enabled") ||
+      (settings.thinking !== undefined && record(settings.thinking)?.type !== "adaptive") ||
+      (raw?.thinking !== undefined &&
+        (thinking?.type !== "adaptive" ||
+          Object.keys(thinking).some(
+            (key) => !["type", "display", "block_binding"].includes(key),
+          ))) ||
+      Object.keys(raw ?? {}).some(
+        (field) => ![key, "top_k", "anthropic_beta", "thinking"].includes(field),
+      ),
+  }
+}
+
 function effortEvidence(model: Model, variant?: Model["variants"][number]): EffortEvidence {
   const body = merge(model.body, variant?.body)
   const settings = merge(model.settings, variant?.settings)
-  switch (model.package) {
+  const vercel = model.package === vercelGateway
+  const providerOptions =
+    vercel &&
+    (settings.upstream !== undefined ||
+      settings.gateway !== undefined ||
+      Object.hasOwn(body, "providerOptions"))
+  const route = !vercel
+    ? model.package
+    : /^(openai\/gpt-|spacexai\/grok-)/.test(model.modelID)
+      ? compatibleResponses
+      : model.modelID.startsWith("meta/muse-")
+        ? compatibleChat
+        : anthropicMessages
+  switch (route) {
     case deepseek:
     case "@opencode/ai/providers/alibaba/chat":
+    case "@opencode/ai/providers/azure/chat":
     case "@opencode/ai/providers/cerebras":
+    case "@opencode/ai/providers/cohere/chat":
     case "@opencode/ai/providers/fireworks":
+    case "@opencode/ai/providers/google-vertex/chat":
+    case "@opencode/ai/providers/groq":
     case "@opencode/ai/providers/mistral":
     case "@opencode/ai/providers/moonshot/chat":
-    case "@opencode/ai/providers/openai-compatible":
+    case compatibleChat:
     case "@opencode/ai/providers/openai/chat":
     case "@opencode/ai/providers/togetherai":
     case "@opencode/ai/providers/zai/chat": {
@@ -101,13 +168,26 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       }
       return {
         known,
-        uncertain: uncertainThinking || Object.hasOwn(body, "reasoning") || (raw && known < 0),
+        uncertain:
+          uncertainThinking ||
+          Object.hasOwn(body, "reasoning") ||
+          (raw && known < 0) ||
+          providerOptions ||
+          (vercel && settings.thinking !== undefined),
       }
     }
     case "@opencode/ai/providers/openai":
     case "@opencode/ai/providers/openai/responses":
+    case "@opencode/ai/providers/openai-compatible-responses":
+    case "@opencode/ai/providers/amazon-bedrock/mantle/responses":
+    case "@opencode/ai/providers/azure/responses":
+    case "@opencode/ai/providers/google-vertex/responses":
+    case "@opencode/ai/providers/xai":
     case compatibleResponses: {
-      const native = model.package !== compatibleResponses
+      const native =
+        route === "@opencode/ai/providers/openai" ||
+        route === "@opencode/ai/providers/openai/responses" ||
+        route === "@opencode/ai/providers/azure/responses"
       const persistent = native && record(settings.experimental)?.persistentReasoning !== undefined
       const generated = persistent ? -1 : rank(settings.reasoningEffort)
       const { known, uncertain } = native
@@ -118,14 +198,21 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
         uncertain:
           uncertain ||
           persistent ||
+          providerOptions ||
           Object.hasOwn(body, "thinking") ||
           Object.hasOwn(body, "reasoning_effort"),
       }
     }
-    case "@opencode/ai/providers/anthropic":
-    case "@opencode/ai/providers/anthropic-compatible": {
+    case anthropicMessages:
+    case "@opencode/ai/providers/anthropic-compatible":
+    case "@opencode/ai/providers/google-vertex/messages": {
       const outputConfig = record(settings.output_config ?? settings.outputConfig)
-      const thinking = record(settings.thinking)
+      const gatewayEffort = vercel ? settings.reasoningEffort : undefined
+      const thinking =
+        record(settings.thinking) ??
+        (gatewayEffort === undefined
+          ? undefined
+          : { type: gatewayEffort === "none" ? "disabled" : "adaptive" })
       const rawThinking = record(body.thinking)
       const type =
         body.thinking === undefined
@@ -139,15 +226,63 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
               (key) => !["type", "display", "block_binding"].includes(key),
             ) ||
             (type !== undefined && type !== "adaptive" && type !== "disabled")))
+      const nativeEffort =
+        gatewayEffort === undefined
+          ? settings.effort
+          : gatewayEffort === "none"
+            ? undefined
+            : gatewayEffort
       const effort =
-        settings.effort ?? outputConfig?.effort ?? (type === "disabled" ? "none" : undefined)
+        nativeEffort ?? outputConfig?.effort ?? (type === "disabled" ? "none" : undefined)
       const { known, uncertain } = nestedEffort(
         rank(effort),
         body.output_config,
         "effort",
         "format",
       )
-      return { known, uncertain: uncertain || uncertainThinking }
+      return { known, uncertain: uncertain || uncertainThinking || providerOptions }
+    }
+    case "@opencode/ai/providers/openrouter": {
+      const reasoning = merge(
+        { reasoning: settings.reasoning },
+        { reasoning: body.reasoning },
+      ).reasoning
+      const { known, uncertain } = nestedEffort(-1, reasoning, "effort", "exclude")
+      return {
+        known,
+        uncertain:
+          uncertain ||
+          Object.hasOwn(body, "reasoning_effort") ||
+          settings.reasoningEffort !== undefined ||
+          settings.reasoning_effort !== undefined,
+      }
+    }
+    case "@opencode/ai/providers/amazon-bedrock":
+      return bedrockEffort(model.modelID, settings, body)
+    case "@opencode/ai/providers/google/interactions":
+      return nestedEffort(
+        rank(settings.thinkingLevel),
+        body.generation_config,
+        "thinking_level",
+        "thinking_summaries",
+        "max_output_tokens",
+        "temperature",
+        "top_p",
+        "seed",
+        "stop_sequences",
+        "tool_choice",
+      )
+    case "aisdk:@opencode/claude-agent": {
+      const known = rank(settings.effort)
+      const valid = known >= rank("low")
+      return {
+        known: valid ? known : -1,
+        uncertain:
+          (!valid && settings.effort !== undefined) ||
+          ["thinking", "output_config", "reasoning", "reasoning_effort"].some((key) =>
+            Object.hasOwn(body, key),
+          ),
+      }
     }
     case "@opencode/ai/providers/google": {
       const generation = record(body.generationConfig)

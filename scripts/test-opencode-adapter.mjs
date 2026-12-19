@@ -164,6 +164,7 @@ const mixedEffortCases = [
       [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#xhigh` }],
     ];
   }),
+  [{ model: "fixture-azure-responses/worker#persistent", target: "xhigh" }, { issue: confirmEffort }],
   ...Object.entries(nativeGatewayMaxModels).flatMap(([model, variant]) => [
     [{ model: `${model}#max` }, { issue: cap }],
     [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#${variant}` }],
@@ -597,7 +598,22 @@ async function fixture(name, plugin, agents = {}) {
                 package: `@opencode/ai/providers/${route}`,
                 settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
                 models: {
-                  worker: { variants: ["xhigh", "max"].map((id) => ({ id, settings: { [setting]: id } })) },
+                  worker: {
+                    variants: [
+                      ...["xhigh", "max"].map((id) => ({ id, settings: { [setting]: id } })),
+                      ...(route === "azure/responses"
+                        ? [
+                            {
+                              id: "persistent",
+                              settings: {
+                                reasoningEffort: "max",
+                                experimental: { persistentReasoning: { deadline: "24h" } },
+                              },
+                            },
+                          ]
+                        : []),
+                    ],
+                  },
                 },
               },
             ]),
