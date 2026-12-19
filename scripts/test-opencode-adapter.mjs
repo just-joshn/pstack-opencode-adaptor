@@ -2352,6 +2352,18 @@ test("overnight playbooks route users to native wakes", async () => {
     const text = await readFile(new URL(path, pkg), "utf8");
     assert.match(text, /opencode\.md#overnight-wakes/, path);
   }
+
+  const harness = await readFile(new URL("docs/harness/opencode.md", pkg), "utf8");
+  const overnight = harness.split("## Overnight wakes\n")[1].split("\n## ")[0];
+  for (const tool of [
+    "opencode_list_mcp_events",
+    "automation_create",
+    "automation_list",
+    "automation_pause",
+    "automation_resume",
+  ]) {
+    assert.ok(overnight.includes(`\`${tool}\``), `overnight instructions should name the direct ${tool} tool`);
+  }
 });
 
 test("skill-authoring playbooks route users to native authoring", async () => {
