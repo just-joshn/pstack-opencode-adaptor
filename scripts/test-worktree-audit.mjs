@@ -423,6 +423,35 @@ test("an exact directory attachment ending in punctuation marks only its own wor
   }
 });
 
+test("a prose file URL marks only the longest sibling it names", () => {
+  const fx = fixture("alpha");
+  const names = ["alpha", "alpha-", "alpha-."];
+  for (const name of names.slice(1)) git(fx.repo, "worktree", "add", "-q", "--detach", join(fx.dir, name), "main");
+  symlinkSync(fx.wt, join(fx.dir, "alias"));
+  symlinkSync(`${fx.wt}-`, join(fx.dir, "alias-"));
+  for (const [name, wrap, target = name] of [
+    ["alpha-", (uri) => uri],
+    ["alpha-", (uri) => `[notes](${uri})`],
+    ["alpha-.", (uri) => `(${uri})`],
+    ["alpha-.", (uri) => `${uri}...`],
+    ["alpha", (uri) => `<${uri}>`],
+    ["alpha-", (uri) => `[notes](${uri}).`, "alias-"],
+    ["alpha", (uri) => `\`${uri}\``, "alias"],
+  ]) {
+    const text = `Review ${wrap(pathToFileURL(join(fx.dir, target)).href)}`;
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+      ses_main: { inbox: [{ type: "user", payload: { text } }] },
+    });
+    assert.deepEqual(
+      Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE, r.BUCKET])),
+      Object.fromEntries(
+        names.map((sibling) => [join(fx.dir, sibling), sibling === name ? "verify-recent-chat" : "safe"]),
+      ),
+      text,
+    );
+  }
+});
+
 test("a file URL through a symlink alias still counts inside backticks, brackets or before punctuation", () => {
   for (const [open, close] of ["``", "<>", "()", "''", ["", "..."], ["[notes](", ")"]]) {
     const fx = fixture();
