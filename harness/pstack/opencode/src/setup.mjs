@@ -139,20 +139,22 @@ function mode(id, agent) {
 }
 
 function checkRole(role, id, agent, permissions = []) {
-  if (aliases.includes(id)) return
   const fail = (fix) => {
     throw new Error(`${id} cannot serve ${role}. ${fix}`)
   }
   if (agent?.disabled) fail("Enable it or choose another agent.")
   if (mode(id, agent) === "primary") fail('Set its mode to "subagent" or "all".')
   if (agent?.steps === 1) fail("Allow at least two steps so it can call tools.")
-  if (role === "arena cross-judge pool" && !isReviewer(id)) fail("Choose a pstack/readonly seat.")
+  if (role === "arena cross-judge pool" && !isReviewer(id) && !aliases.includes(id))
+    fail("Choose a pstack/readonly seat.")
   if (!needs[role]) return
   const defaults = Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
   const rules = [...defaults, ...permissions, ...(agent?.permissions ?? [])]
   const denied = (action) => {
     const matching = rules.filter((rule) => wildcard(rule.action, action))
-    const last = matching.findLastIndex(({ resource }) => resource && /^\**\??\**$/.test(resource))
+    const last = matching.findLastIndex(
+      ({ resource }) => resource.includes("*") && ["", "?"].includes(resource.replaceAll("*", "")),
+    )
     return last >= 0 && matching.slice(last).every(({ effect }) => effect === "deny")
   }
   if (isReviewer(id) || needs[role].some(denied))
@@ -255,7 +257,7 @@ function setup() {
     const agent = isReviewer(id)
       ? planned.plugins[index].options.readonlyAgents[id]
       : planned.agents?.[id]
-    checkRole(role, id, agent, planned.permissions)
+    checkRole(role, id, aliases.includes(id) ? undefined : agent, planned.permissions)
   }
   if (action === "--preview") {
     console.log(mapping)
