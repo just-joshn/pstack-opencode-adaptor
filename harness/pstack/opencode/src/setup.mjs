@@ -301,11 +301,16 @@ function checkPlugin(policies, target, base) {
 }
 
 function checkRole(role, id, agent, effective) {
+  // OpenCode expands these when it loads config, but not in rules the plugin pushes.
+  const expandHome = (rule) =>
+    ["read", "edit", "external_directory"].includes(rule.action)
+      ? { ...rule, resource: rule.resource.replace(/^(?:~|\$HOME)(?=\/|$)/, homedir) }
+      : rule
   const permissions = [
     ...legacyRules(legacyToolEntries(effective.tools)),
     ...legacyRules(legacyPermissionEntries(effective.permission)),
     ...(effective.permissions ?? []),
-  ]
+  ].map(expandHome)
   const fail = (fix) => {
     throw new Error(`${id} cannot serve ${role}. ${fix}`)
   }
@@ -321,7 +326,7 @@ function checkRole(role, id, agent, effective) {
   // OpenCode applies global rules after plugin transforms and before native agent settings.
   const rules = isReviewer(id)
     ? [...local, ...permissions]
-    : [...defaults, ...permissions, ...local]
+    : [...defaults, ...permissions, ...local.map(expandHome)]
   const denied = (action) =>
     (isReviewer(id) && !reviewerActions.includes(action)) ||
     !allowsNonemptyResource(
