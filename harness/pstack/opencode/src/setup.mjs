@@ -363,11 +363,9 @@ function setup() {
   }
   const native = current.agents ?? {}
   let text = before
-  const set = (path, value) => {
-    text = applyEdits(
-      text,
-      modify(text, path, value, { formattingOptions: { insertSpaces: true, tabSize: 2 } }),
-    )
+  const set = (path, value, getInsertionIndex) => {
+    const formattingOptions = { insertSpaces: true, tabSize: 2 }
+    text = applyEdits(text, modify(text, path, value, { formattingOptions, getInsertionIndex }))
   }
   for (const [id, settings] of Object.entries(native)) {
     if (id !== expanded(id, base) && isReviewer(expanded(id, base) ?? ""))
@@ -427,7 +425,7 @@ function setup() {
     throw new Error("Invalid reviewer settings")
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  // Edit only the changed nodes so JSONC comments on unchanged settings survive.
+  // Edit only the changed nodes and insert new keys first, so JSONC comments stay beside unchanged settings.
   const merge = (path, before, after) => {
     if (same(before, after)) return
     if (record(before) && record(after)) {
@@ -439,7 +437,7 @@ function setup() {
       same(before, after.slice(0, before.length))
     ) {
       for (const item of after.slice(before.length)) set([...path, -1], item)
-    } else set(path, after)
+    } else set(path, after, () => 0)
   }
   if (typeof entry === "string") set(["plugins", index], { package: target, options: updated })
   else merge(["plugins", index, "options"], entry.options, updated)
