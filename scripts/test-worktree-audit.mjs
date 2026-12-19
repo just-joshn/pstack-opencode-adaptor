@@ -246,6 +246,29 @@ test("an older busy session wins over a newer idle one", () => {
   assert.equal(r.BUCKET, "verify-recent-chat");
 });
 
+test("a resumed turn wins over a newer idle session", () => {
+  const fx = fixture();
+  const t = Date.now() - 60_000;
+  stubOpencode(
+    fx,
+    page(
+      session("ses_idle", fx.wt, { created: t + 300, updated: t + 400, busy: t + 310, idle: t + 410 }),
+      session("ses_resumed", join(fx.wt, "pkg"), { created: t, updated: t + 260, busy: t + 261, idle: t + 257 }),
+    ),
+  );
+  assert.equal(audit(fx).SESSION, "ses_resumed");
+});
+
+test("a busy session whose directory was renamed still counts through its symlink alias", () => {
+  const fx = fixture();
+  symlinkSync(fx.wt, join(fx.dir, "alias"));
+  const t = old();
+  stubOpencode(fx, page(session("ses_moved", join(fx.dir, "alias", "empty"), { ...t, busy: t.updated })));
+  const r = audit(fx);
+  assert.equal(r.SESSION, "ses_moved");
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
 test("the audit reads one unfiltered snapshot and never prints session titles", () => {
   const fx = fixture();
   stubOpencode(fx, page(session("ses_t", fx.wt, recent())));
