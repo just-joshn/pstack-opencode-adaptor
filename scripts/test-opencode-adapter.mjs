@@ -381,6 +381,21 @@ test("setup keeps a seat's mode all, which also lets it run as a primary agent",
   assert.deepEqual(saved.plugins[0].options.readonlyAgents[reader], { mode: "all", model: "fixture/old" });
 });
 
+test("a reviewer whose settings say all also runs as a primary agent, and every other reviewer as a subagent", async () => {
+  const modes = { all: "all", primary: "subagent", subagent: "subagent", unset: "subagent" };
+  const id = (mode) => `pstack/readonly/${mode}`;
+  const readonlyAgents = Object.fromEntries(
+    Object.keys(modes).map((mode) => [id(mode), mode === "unset" ? {} : { mode }]),
+  );
+  await fixture("reviewer-modes", {
+    package: target,
+    options: { roleSeats: Object.keys(readonlyAgents), readonlyAgents },
+  });
+  const { api } = await location("reviewer-modes");
+  const agents = new Map((await api("agent")).map((agent) => [agent.id, agent.mode]));
+  assert.deepEqual(Object.fromEntries(Object.keys(modes).map((mode) => [mode, agents.get(id(mode))])), modes);
+});
+
 test("repair removes legacy native reviewers without replacing choices or touching unrelated agents", async () => {
   const file = join(scratch, "repair.json");
   const other = { model: "fixture/reader", mode: "subagent" };
