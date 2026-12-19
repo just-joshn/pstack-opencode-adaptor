@@ -1051,6 +1051,46 @@ test("repair refuses a legacy reviewer whose ID comes from a substitution", asyn
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, { "{env:PSTACK_PROBE_ID}": agent });
 });
 
+test("setup refuses a substituted key inside the pstack entry that it would write beside", async () => {
+  const probe = "pstack/readonly/probe";
+  const name = "substituted-entry";
+  await fixture(name, { package: target, "{file:field}": { roleSeats: [probe] } });
+  await writeFile(join(scratch, name, "field"), "options\n");
+  const { api } = await location(name);
+  assert.ok((await api("agent")).some(({ id }) => id === probe));
+
+  const dir = join(scratch, "substituted entry");
+  await mkdir(dir);
+  const file = join(dir, "opencode.json");
+  const settings = { mode: "subagent", model: "fixture/reader" };
+  for (const [field, entry] of Object.entries({
+    options: { package: target, "{file:field}": { roleSeats: [reader] } },
+    roleSeats: { package: target, options: { "{file:field}": [reader] } },
+    readonlyAgents: { package: target, options: { "{file:field}": { [reader]: settings } } },
+    [reader]: { package: target, options: { readonlyAgents: { "{file:field}": settings } } },
+  })) {
+    await writeFile(join(dir, "field"), `${field}\n`);
+    const text = JSON.stringify({ plugins: [entry] });
+    for (const [input, action] of [
+      [plan, "--preview"],
+      [plan, "--apply"],
+      [{}, "--repair"],
+    ]) {
+      await writeFile(file, text);
+      assert.throws(
+        () => setup(file, input, action),
+        ({ stderr }) => stderr.includes("{file:field}") && stderr.includes(`"${field}"`) && /literal/.test(stderr),
+        JSON.stringify({ field, action }),
+      );
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+  await writeFile(join(dir, "field"), "readonlySkills\n");
+  await writeFile(file, JSON.stringify({ plugins: [{ package: target, options: { "{file:field}": ["deslop"] } }] }));
+  setup(file, plan, "--apply");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).plugins[0].options["{file:field}"], ["deslop"]);
+});
+
 test("setup refuses a substituted top-level key that names a field it reads or edits", async () => {
   const dir = join(scratch, "substituted fields");
   await mkdir(dir);
