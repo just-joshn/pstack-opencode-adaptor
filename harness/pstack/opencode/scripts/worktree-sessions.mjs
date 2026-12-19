@@ -53,8 +53,9 @@ function mentions(text, tree) {
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
       const end = at + needle.length;
       const next = text[end] ?? "";
+      // A dot belongs to the name only when more of a path follows it.
       if (next === ".") {
-        if (/^(?:[\s"]|\\[nrt])/.test(text.slice(end + 1, end + 3))) return true;
+        if (!/^(?:[\w+.\/-]|\\\\)/.test(text.slice(end + 1, end + 3))) return true;
       } else if (!/[\w+-]/.test(next)) return true;
     }
     return false;
@@ -64,13 +65,26 @@ function mentions(text, tree) {
 // A file URL spells its path in whatever encoding the caller chose, so search
 // the decoded path as well as the text as written.
 function decodeFileURLs(text) {
-  return text.replace(/file:[^\s"\\]+/gi, (url) => {
+  const paths = [];
+  const plain = text.replace(/file:[^\s"\\]+/gi, (url) => {
     try {
-      return JSON.stringify(fileURLToPath(url)).slice(1, -1);
+      const path = fileURLToPath(url);
+      paths.push(path, path.replace(/[.,;:!?)\]}'>]+$/, ""));
+      return JSON.stringify(path).slice(1, -1);
     } catch {
       return url;
     }
   });
+  return { plain, paths };
+}
+
+// A file URL can also reach a worktree through a symlink, which no spelling of the worktree path matches.
+function resolvesInto(path, tree) {
+  try {
+    return under(physical(path), tree.real);
+  } catch {
+    return false;
+  }
 }
 
 function paged(operation, fixed, first, each) {
@@ -97,8 +111,11 @@ const args = [...(server ? ["--server", server] : []), "api"];
 paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEach(record));
 for (const { id, found } of elsewhere) {
   const scan = (_, text) => {
-    const plain = decodeFileURLs(text);
-    trees.forEach((tree) => (mentions(text, tree) || mentions(plain, tree)) && note(tree, found));
+    const { plain, paths } = decodeFileURLs(text);
+    for (const tree of trees) {
+      if (mentions(text, tree) || mentions(plain, tree) || paths.some((path) => resolvesInto(path, tree)))
+        note(tree, found);
+    }
   };
   paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
   paged("session.inbox.list", [`sessionID=${id}`], [], scan);
