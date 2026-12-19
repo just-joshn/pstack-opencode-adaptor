@@ -40,18 +40,31 @@ Cursor uses \`pstack/\` directly, and OpenCode installs \`${TREE}/\`. The tree l
 After editing the generator or hand-written files, run \`${COMMAND}\` from the repository root and commit the result.
 `;
 
+const OVERRIDES = [
+  "skills/poteto-mode/scripts/worktree-audit.sh",
+  "skills/poteto-mode/playbooks/worktree-cleanup.md",
+  "skills/sharpen/SKILL.md",
+];
+
 // List every hand-written file in harness/pstack/opencode/ so the generator reads them in place and never rewrites them.
 const HAND_WRITTEN = [
   "package.json",
   "package-lock.json",
   "tsconfig.json",
   "src/index.ts",
+  "src/agent-files.mjs",
   "src/model-plan.ts",
+  "src/permissions.mjs",
+  "src/seats.mjs",
+  "src/setup.mjs",
+  "scripts/check-readiness.mjs",
+  "scripts/worktree-sessions.mjs",
   "docs/harness/opencode.md",
   "skills/deslop/SKILL.md",
   "skills/control-cli/SKILL.md",
   "skills/control-ui/SKILL.md",
   "skills/verify-this/SKILL.md",
+  ...OVERRIDES,
 ];
 const HAND_WRITTEN_SET = new Set(HAND_WRITTEN);
 
@@ -65,8 +78,13 @@ const SKILL_FRONTMATTER_KEYS = new Set([
   "compatibility",
 ]);
 
-// Replace upstream's three Claude Code install passages with OpenCode equivalents and fail if any is missing.
 const INSTALL_REPLACEMENTS = [
+  {
+    path: "skills/setup-pstack/SKILL.md",
+    find: "Write `~/.cursor/rules/pstack-models.mdc`, an always-applied rule that sets pstack's model per role.",
+    replace:
+      "In OpenCode, follow the adapter's setup-pstack section for every setup and migration. Use its bundled `src/setup.mjs` helper for preview and writes. Never hand-edit live config. Arena runners need write access. Interrogate reviewers must write and run reproductions. Keep Arena cross-judges read-only. The Cursor steps below supply defaults only.",
+  },
   {
     path: "README.md",
     find: [
@@ -108,6 +126,38 @@ const INSTALL_REPLACEMENTS = [
     find: "pstack is built for Cursor, and it also installs in Claude Code with `/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`. There, each command takes a `pstack:` prefix, such as `/pstack:poteto-mode`. The [Claude Code adapter](../../docs/harness/claude-code.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations, is skipped with a one-line note.",
     replace:
       "pstack is built for Cursor, and it also installs in OpenCode with `opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'`. There, each command is available as `/pstack:<id>` (and `/<id>` when free), such as `/pstack:poteto-mode`. The [OpenCode adapter](../../docs/harness/opencode.md) maps the Cursor names, and a step that needs a Cursor-only feature, such as Bugbot or Automations webhooks, is skipped with a one-line note.",
+  },
+];
+
+// Top-level await keeps Node 26 from printing a source frame for a caught view error.
+const STATECHART_WORKER = "skills/statechart/scripts/worker.ts";
+const SOURCE_REPLACEMENTS = [
+  {
+    path: STATECHART_WORKER,
+    count: 1,
+    find: "const [mode, stage, ...rest] = process.argv.slice(2);\n",
+    replace: [
+      "const [mode, stage, ...rest] = process.argv.slice(2);",
+      "",
+      "async function importView(file: string) {",
+      "  const url = pathToFileURL(path.resolve(file)).href;",
+      "  await import(`data:text/javascript,${encodeURIComponent(`await 0;\\nimport ${JSON.stringify(url)};\\n`)}`);",
+      "  return import(url);",
+      "}",
+      "",
+    ].join("\n"),
+  },
+  {
+    path: STATECHART_WORKER,
+    count: 2,
+    find: "await import(pathToFileURL(path.resolve(viewFile)).href)",
+    replace: "await importView(viewFile)",
+  },
+  {
+    path: "skills/statechart/scripts/test/cli.test.ts",
+    count: 1,
+    find: "path.relative(second, launcher)",
+    replace: "path.relative(fs.realpathSync(second), launcher)",
   },
 ];
 
@@ -202,9 +252,14 @@ try {
   const SKILLS = join(PSTACK, "skills");
   const TREE_DIR = join(OUT, TREE);
 
-  // Fail if upstream adds any path owned by HAND_WRITTEN or if a hand-written file is missing.
   for (const rel of HAND_WRITTEN) {
-    if (existsSync(join(PSTACK, rel))) {
+    const override = OVERRIDES.includes(rel);
+    const upstream = existsSync(join(PSTACK, rel));
+    if (override && !upstream) {
+      console.log(`FAIL upstream pstack/${rel} is gone; remove its OpenCode override`);
+      process.exit(1);
+    }
+    if (!override && upstream) {
       console.log(`FAIL upstream pstack/${rel} conflicts with hand-written file`);
       process.exit(1);
     }
@@ -214,9 +269,10 @@ try {
     }
   }
 
-  // Copy the hand-written OpenCode adapter into the temporary upstream tree before building.
-  mkdirSync(dirname(join(PSTACK, ADAPTER)), { recursive: true });
-  copyFileSync(join(TREE_DIR, ADAPTER), join(PSTACK, ADAPTER));
+  for (const rel of [ADAPTER, ...OVERRIDES]) {
+    mkdirSync(dirname(join(PSTACK, rel)), { recursive: true });
+    copyFileSync(join(TREE_DIR, rel), join(PSTACK, rel));
+  }
 
   const skills = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
 
@@ -303,7 +359,6 @@ try {
       if (!path.startsWith("agents/") || !path.endsWith(".md")) continue;
       entry.bytes = Buffer.from(rewriteAgentFrontmatter(entry.bytes.toString("utf8")));
     }
-    // Apply the required OpenCode install passage replacements and fail if any upstream passage is missing.
     for (const { path, find, replace } of INSTALL_REPLACEMENTS) {
       const entry = files.get(path);
       const text = entry?.bytes.toString("utf8") ?? "";
@@ -312,6 +367,15 @@ try {
         process.exit(1);
       }
       entry.bytes = Buffer.from(text.replace(find, replace));
+    }
+    for (const { path, count, find, replace } of SOURCE_REPLACEMENTS) {
+      const entry = files.get(path);
+      const text = entry?.bytes.toString("utf8") ?? "";
+      if (text.split(find).length - 1 !== count) {
+        console.log(`FAIL expected ${count} upstream source passage(s) in ${path}: ${JSON.stringify(find)}`);
+        process.exit(1);
+      }
+      entry.bytes = Buffer.from(text.replaceAll(find, () => replace));
     }
     files.set("LICENSE", file(join(PSTACK, "LICENSE")));
     for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));

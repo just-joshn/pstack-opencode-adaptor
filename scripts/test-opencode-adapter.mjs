@@ -1,25 +1,27 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { dirname, join, relative } from "node:path";
+import { json } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { startOpenCode } from "./opencode-test-server.mjs";
 
 const pkg = new URL("../harness/pstack/opencode/", import.meta.url);
+const reader = "pstack/readonly/research";
 const roleModels = {
   "pstack/poteto-agent/feature": "fixture/vendor/reasoner-fast#deep",
   "pstack/poteto-agent/bug-fix": "fixture/vendor/reasoner#low",
   "pstack/comment-sicko/reviewer": "fixture/editor#medium",
-  "pstack/readonly/research": "fixture/reader",
+  [reader]: "fixture/reader",
 };
 const allowedSkills = ["poteto-mode", "deslop", "review notes"];
 const userSkill = "USER-OWNED POTETO MODE";
 const attachment = "Regression test attachment";
-const password = randomUUID();
+const customSystem = "Review the project as a librarian.";
 const seats = [
   { model: "fixture/vendor/reasoner-fast#heavy", target: "medium" },
   { model: "auto", target: "low" },
@@ -45,10 +47,25 @@ const seats = [
   { model: "fixture/vendor/reasoner-fast#default", target: "low" },
 ];
 let scratch;
-let stopServer;
-let origin;
+let server;
+const requests = [];
+const provider = createServer(async (request, response) => {
+  const body = await json(request);
+  requests.push(body);
+  response.writeHead(200, { "Content-Type": "text/event-stream" });
+  const last = body.messages.at(-1);
+  if (last.role === "user" && last.content === "Write the setup canary") {
+    const args = JSON.stringify({ path: "canary.txt", content: "runner" });
+    const call = { index: 0, id: "call_fixture", type: "function", function: { name: "write", arguments: args } };
+    const choice = { index: 0, delta: { tool_calls: [call] }, finish_reason: "tool_calls" };
+    response.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
+    return;
+  }
+  response.end('data: {"choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+});
 
 before(async () => {
+  await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
   scratch = await mkdtemp(join(await realpath(tmpdir()), "pstack-opencode-test-"));
   const manifest = JSON.parse(await readFile(new URL("package.json", pkg), "utf8"));
   const entry = new URL(manifest.exports["."], pkg);
@@ -93,10 +110,16 @@ export default {
   );
   const pluginConfig = { package: plugin, options: { roleSeats: Object.keys(roleModels) } };
   await Promise.all([
-    fixture("defaults", pluginConfig),
+    fixture("defaults", pluginConfig, {
+      [reader]: { model: roleModels[reader], system: customSystem },
+    }),
     fixture("namespaced", {
       ...pluginConfig,
       options: { ...pluginConfig.options, bareAliases: false, readonlySkills: allowedSkills },
+    }),
+    fixture("invalid-aliases", {
+      ...pluginConfig,
+      options: { ...pluginConfig.options, bareAliases: "false", readonlySkills: allowedSkills },
     }),
     fixture("worktree", pluginConfig),
     fixture("override", pluginConfig),
@@ -116,46 +139,12 @@ export default {
   await writeFile(join(source, "sample file.txt"), "Different main branch content");
   git(source, "commit", "-am", "fixture main");
 
-  const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
-    cwd: scratch,
-    env: {
-      PATH: process.env.PATH,
-      HOME: scratch,
-      OPENCODE_TEST_HOME: scratch,
-      XDG_CONFIG_HOME: join(scratch, "config"),
-      XDG_CACHE_HOME: join(scratch, "cache"),
-      XDG_DATA_HOME: join(scratch, "data"),
-      XDG_STATE_HOME: join(scratch, "state"),
-      GIT_CONFIG_GLOBAL: join(scratch, "gitconfig"),
-      GIT_CONFIG_NOSYSTEM: "1",
-      OPENCODE_DISABLE_FREE_MODELS: "1",
-      OPENCODE_PASSWORD: password,
-    },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const stopped = new Promise((resolve) => child.once("close", resolve));
-  stopServer = async () => {
-    child.kill("SIGKILL");
-    await stopped;
-  };
-  origin = await new Promise((resolve, reject) => {
-    const output = createInterface({ input: child.stdout });
-    const timer = setTimeout(() => reject(new Error("Timed out starting the private OpenCode server")), 15_000);
-    output.on("line", (line) => {
-      const url = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
-      if (url) {
-        clearTimeout(timer);
-        resolve(url);
-      }
-    });
-    child.once("error", reject);
-    child.once("close", (code) => reject(new Error(`Private OpenCode server exited with code ${code}`)));
-    output.once("close", () => clearTimeout(timer));
-  });
+  server = await startOpenCode(scratch);
 });
 
 after(async () => {
-  await stopServer?.();
+  provider.close();
+  await server?.stop("SIGKILL");
   if (scratch) await rm(scratch, { recursive: true, force: true });
 });
 
@@ -171,7 +160,7 @@ function git(directory, ...args) {
   ).trim();
 }
 
-async function fixture(name, plugin) {
+async function fixture(name, plugin, agents = {}) {
   const directory = join(scratch, name);
   const skillDirectory = join(directory, ".opencode", "skills", "poteto-mode");
   const reviewSkill = join(directory, ".opencode", "skills", "review notes");
@@ -191,12 +180,13 @@ async function fixture(name, plugin) {
       JSON.stringify({
         update: "disable",
         plugins: [plugin],
-        agents: Object.fromEntries(Object.entries(roleModels).map(([id, model]) => [id, { model }])),
+        agents: { ...Object.fromEntries(Object.entries(roleModels).map(([id, model]) => [id, { model }])), ...agents },
         providers: {
           fixture: {
             package: "@opencode/ai/providers/openai-compatible",
-            settings: { baseURL: "http://127.0.0.1:9/v1" },
+            settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture" },
             models: {
+              reader: {},
               "vendor/reasoner-fast": {
                 variants: [
                   { id: "light", settings: { reasoningEffort: "low" } },
@@ -264,28 +254,9 @@ async function fixture(name, plugin) {
   ]);
 }
 
-async function location(name) {
+async function location(name, active = true) {
   const directory = join(scratch, name);
-  const api = async (path, body, requestDirectory = directory) => {
-    const url = new URL(`/api/${path}`, origin);
-    if (["agent", "command", "model", "plugin", "skill"].includes(path)) {
-      url.searchParams.set("location[directory]", requestDirectory);
-    }
-    const response = await fetch(url, {
-      method: body ? "POST" : "GET",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
-        "Content-Type": "application/json",
-      },
-      body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const text = await response.text();
-    assert.ok(response.ok, `${path}: HTTP ${response.status} ${text}`);
-    if (!text) return undefined;
-    const result = JSON.parse(text);
-    return result.data ?? result;
-  };
+  const api = (path, body, at = directory) => server.api(path, body, at);
   const session = (agent, options) => api("session", { agent, location: { directory }, ...options });
   const create = await session();
   const waitForPstack = async (at = directory) => {
@@ -297,9 +268,820 @@ async function location(name) {
     }
     assert.fail(`The pstack plugin did not become active in ${at}`);
   };
-  await waitForPstack();
+  if (active) await waitForPstack();
   return { api, session, id: create.id, projectID: create.projectID, directory, waitForPstack };
 }
+
+const runner = "pstack/poteto-agent/runner";
+const target = fileURLToPath(pkg);
+const setup = (file, plan, action = "--apply", env = {}, plugin = target) =>
+  execFileSync(process.execPath, [fileURLToPath(new URL("src/setup.mjs", pkg)), file, plugin, action], {
+    input: JSON.stringify(plan),
+    encoding: "utf8",
+    stdio: "pipe",
+    env: { ...process.env, ...env },
+  });
+const plan = {
+  budget: "small",
+  roles: {
+    "feature, refactoring": [runner],
+    "bug-fix": ["auto"],
+    "perf-issue": ["inherit-parent"],
+    hillclimb: [runner],
+    "judgment and prose": ["auto"],
+    "arena runners": [runner, runner],
+    "arena cross-judge pool": [reader],
+    "swarm workers": [runner],
+    "interrogate reviewers": [runner, "auto"],
+  },
+  models: { [reader]: "fixture/reader", [runner]: "fixture/reader" },
+};
+
+test("setup requires a resource allowed by both the agent and tool policy", async () => {
+  const restricted = (id, action, allowed, denied) => ({
+    plugins: [target],
+    agents: {
+      [id]: {
+        permissions: [
+          { action, resource: "*", effect: "deny" },
+          { action, resource: allowed, effect: "allow" },
+        ],
+      },
+    },
+    policies: [{ action: "tool.use", resource: `${action}:${denied}`, effect: "deny" }],
+  });
+  await assertRoleSetup("combined-rules", [
+    [restricted(runner, "shell", "git status", "git status"), plan, false],
+    [restricted(runner, "shell", "git *", "git status"), plan, true],
+    [restricted(reader, "read", "candidate.txt", "candidate.txt"), plan, false],
+    [restricted(reader, "read", "candidate.txt", "other.txt"), plan, true],
+  ]);
+});
+
+test("setup validates the whole change before publishing JSONC and keeps reruns stable", async () => {
+  const dir = join(scratch, "setup with spaces");
+  await mkdir(dir);
+  const file = join(dir, "opencode.jsonc");
+  const original = `{\n // keep this\n "plugins":["other",${JSON.stringify(target)}], "instructions":["memo.md"],\n}`;
+  await writeFile(file, original);
+  setup(file, plan, "--preview");
+  assert.equal(await readFile(file, "utf8"), original);
+  for (const invalid of [
+    { ...plan, roles: { ...plan.roles, "arena runners": [reader] } },
+    { ...plan, roles: { ...plan.roles, "interrogate reviewers": [reader] } },
+    { ...plan, models: { [runner]: "invalid" } },
+  ]) {
+    assert.throws(() => setup(file, invalid));
+    assert.equal(await readFile(file, "utf8"), original);
+  }
+  setup(file, plan);
+  const saved = await readFile(file, "utf8");
+  assert.match(saved, /\/\/ keep this/);
+  assert.match(saved, /"other"/);
+  assert.match(saved, /"memo.md"/);
+  assert.ok(saved.includes(join(dir, "rules/pstack-models.md")));
+  assert.match(saved, /"package"/);
+  assert.doesNotMatch(saved, /"spec"/);
+  const rule = await readFile(join(dir, "rules/pstack-models.md"), "utf8");
+  assert.ok(rule.includes(`arena runners: ${runner}, ${runner}\n`));
+  setup(file, plan);
+  assert.equal(await readFile(file, "utf8"), saved);
+});
+
+test("repair removes legacy native reviewers without replacing choices or touching unrelated agents", async () => {
+  const file = join(scratch, "repair.json");
+  const other = { model: "fixture/reader", mode: "subagent" };
+  const original = {
+    plugins: [{ package: target, options: { bareAliases: false, roleSeats: [reader] } }],
+    agents: { [reader]: { ...other, system: customSystem }, "pstack/readonly": other, other },
+  };
+  await writeFile(file, JSON.stringify(original));
+  setup(file, {}, "--repair");
+  const repaired = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(repaired.agents, { other });
+  assert.equal(repaired.plugins[0].options.bareAliases, false);
+  assert.equal(repaired.plugins[0].options.readonlyAgents[reader].system, customSystem);
+  assert.deepEqual(repaired.plugins[0].options.readonlyAgents["pstack/readonly"], other);
+  for (const plugins of [
+    [{ spec: target }],
+    [target, target],
+    [target, "-pstack"],
+    [{ package: target, options: { roleSeats: "bad" } }],
+  ]) {
+    const text = JSON.stringify({ ...original, plugins });
+    await writeFile(file, text);
+    assert.throws(() => setup(file, {}, "--repair"));
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+});
+
+test("repair validates env substitutions like OpenCode but keeps the raw placeholders", async () => {
+  const file = join(scratch, "variables.jsonc");
+  const secret = 'probe-"secret\\value';
+  const text = `{
+  // {env:PSTACK_PROBE_MODEL} stays in this comment
+  "model": "{env:PSTACK_PROBE_MODEL}",
+  "providers": { "fixture": { "settings": { "apiKey": "{env:PSTACK_PROBE_SECRET}" } } },
+  "plugins": [${JSON.stringify(target)}],
+  "agents": { "${reader}": { "mode": "subagent", "model": "{env:PSTACK_PROBE_MODEL}" } }
+}`;
+  const env = { PSTACK_PROBE_MODEL: "fixture/reader", PSTACK_PROBE_SECRET: secret };
+  await writeFile(file, text);
+  setup(file, {}, "--repair", env);
+  const saved = await readFile(file, "utf8");
+  assert.match(saved, /\/\/ \{env:PSTACK_PROBE_MODEL\} stays in this comment/);
+  assert.match(saved, /"model": "\{env:PSTACK_PROBE_MODEL\}"/);
+  assert.ok(!saved.includes("probe-") && !saved.includes("fixture/reader"));
+  const repaired = JSON.parse(saved.replace(/^\s*\/\/.*$/m, ""));
+  assert.deepEqual(repaired.agents, {});
+  assert.equal(repaired.plugins[0].options.readonlyAgents[reader].model, "{env:PSTACK_PROBE_MODEL}");
+  setup(file, {}, "--repair", env);
+  assert.equal(await readFile(file, "utf8"), saved);
+
+  await writeFile(file, text);
+  assert.throws(
+    () => setup(file, {}, "--repair", { ...env, PSTACK_PROBE_MODEL: "not a model" }),
+    ({ stderr }) => /Invalid OpenCode configuration/.test(stderr) && !stderr.includes("probe-"),
+  );
+  assert.equal(await readFile(file, "utf8"), text);
+});
+
+test("setup resolves file substitutions like OpenCode but keeps the raw placeholders", async () => {
+  const dir = join(scratch, "file variables");
+  const home = join(scratch, "file home");
+  await mkdir(join(dir, "keys"), { recursive: true });
+  await mkdir(join(home, ".keys"), { recursive: true });
+  const secret = 'probe-"secret\\value';
+  await writeFile(join(dir, "model.txt"), "fixture/reader\n");
+  await writeFile(join(dir, "keys/mode"), "  subagent\n");
+  await writeFile(join(home, ".keys/secret"), `${secret}\n`);
+  const file = join(dir, "opencode.json");
+  const config = (model) =>
+    JSON.stringify(
+      {
+        providers: { fixture: { settings: { apiKey: "{file:~/.keys/secret}" } } },
+        plugins: [target],
+        agents: { [reader]: { mode: "{file:keys/mode}", model } },
+      },
+      null,
+      2,
+    );
+  const env = { HOME: home };
+  const text = config("{file:model.txt}");
+  await writeFile(file, text);
+  setup(file, plan, "--preview", env);
+  assert.equal(await readFile(file, "utf8"), text);
+  setup(file, {}, "--repair", env);
+  const saved = await readFile(file, "utf8");
+  assert.ok(!saved.includes("probe-") && !saved.includes("fixture/reader"));
+  const repaired = JSON.parse(saved);
+  assert.deepEqual(repaired.agents, {});
+  assert.deepEqual(repaired.plugins[0].options.readonlyAgents[reader], {
+    mode: "{file:keys/mode}",
+    model: "{file:model.txt}",
+  });
+
+  for (const model of ["{file:keys/missing}", "{file:~/.keys/secret}"]) {
+    const invalid = config(model);
+    await writeFile(file, invalid);
+    assert.throws(
+      () => setup(file, {}, "--repair", env),
+      ({ stderr }) => /Invalid OpenCode configuration/.test(stderr) && !stderr.includes("probe-"),
+      model,
+    );
+    assert.equal(await readFile(file, "utf8"), invalid);
+  }
+});
+
+test("repair follows OpenCode's ordered plugin controls for the pstack ID", async () => {
+  const file = join(scratch, "controls.json");
+  for (const [plugins, enabled] of [
+    [[target], true],
+    [["-pstack", target], true],
+    [[target, "-pstack"], false],
+    [[target, "-pstack", "pstack"], true],
+    [[target, "-*"], false],
+    [[target, "-*", "pstack"], true],
+    [[target, "-pstack", "*"], true],
+    [[target, "-pstack.*"], true],
+    [[target, "-other"], true],
+  ]) {
+    const text = JSON.stringify({ plugins });
+    await writeFile(file, text);
+    if (enabled) {
+      setup(file, {}, "--repair");
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      assert.deepEqual(
+        saved.plugins.filter((entry) => typeof entry === "string"),
+        plugins.filter((p) => p !== target),
+        JSON.stringify(plugins),
+      );
+    } else {
+      assert.throws(() => setup(file, {}, "--repair"), undefined, JSON.stringify(plugins));
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+});
+
+test("setup rejects panel members without the tools their role needs", async () => {
+  const file = join(scratch, "restricted.json");
+  const deny = (action, resource = "*") => ({ action, resource, effect: "deny" });
+  const restricted = (...permissions) => ({ plugins: [target], agents: { [runner]: { permissions } } });
+  const roles = (role, ids) => ({ ...plan, roles: { ...plan.roles, [role]: ids } });
+  for (const [original, input = plan] of [
+    [restricted(deny("edit"))],
+    [restricted(deny("edit", "**"))],
+    [restricted(deny("*", "**"))],
+    [restricted(deny("e?it"))],
+    [restricted(deny("ed*"))],
+    [restricted(deny("{env:PSTACK_DENIED_ACTION}"))],
+    [{ plugins: [target], permissions: [deny("*")] }],
+    [restricted(deny("shell"), deny("execute"))],
+    [{ plugins: [target] }, roles("arena runners", ["plan"])],
+    [{ plugins: [target] }, roles("interrogate reviewers", ["explore"])],
+    [{ plugins: [target] }, roles("interrogate reviewers", ["pstack/bootstrap"])],
+    [{ plugins: [{ package: target, spec: target }] }],
+  ]) {
+    const text = JSON.stringify(original);
+    await writeFile(file, text);
+    const env = { PSTACK_DENIED_ACTION: "edit" };
+    assert.throws(() => setup(file, input, "--preview", env), JSON.stringify([original, input.roles]));
+    assert.throws(() => setup(file, input, "--apply", env));
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+  for (const [original, input = plan] of [
+    [restricted(deny("edit"), { action: "edit", resource: "src/*", effect: "allow" })],
+    [restricted(deny("edit", "secrets/*"), deny("execute"))],
+    [
+      { plugins: [target], agents: { explore: { permissions: [{ action: "*", resource: "*", effect: "allow" }] } } },
+      roles("interrogate reviewers", ["explore", "custom"]),
+    ],
+  ]) {
+    await writeFile(file, JSON.stringify(original));
+    setup(file, input, "--preview");
+  }
+});
+
+async function assertRoleSetup(name, cases) {
+  const dir = join(scratch, name);
+  const file = join(dir, "opencode.json");
+  const rule = join(dir, "rules/pstack-models.md");
+  await mkdir(join(dir, "rules"), { recursive: true });
+  for (const [original, input, accepted] of cases) {
+    const text = JSON.stringify(original);
+    const label = JSON.stringify([original, input.roles, input.models]);
+    await writeFile(file, text);
+    await writeFile(rule, "previous roles\n");
+    for (const action of ["--preview", "--apply"]) {
+      if (accepted) setup(file, input, action);
+      else assert.throws(() => setup(file, input, action), /cannot serve/, label);
+      if (!accepted || action === "--preview") {
+        assert.equal(await readFile(file, "utf8"), text);
+        assert.equal(await readFile(rule, "utf8"), "previous roles\n");
+      }
+    }
+  }
+}
+const withRoles = (changes, models = plan.models) => ({ ...plan, roles: { ...plan.roles, ...changes }, models });
+const seat = (settings) => ({ plugins: [target], agents: { [runner]: settings } });
+
+test("setup accepts only read-only reviewers or aliases as Arena cross-judges", async () => {
+  const runnerOnly = { [runner]: plan.models[runner] };
+  await assertRoleSetup("judges", [
+    [{ plugins: [target] }, withRoles({ "arena cross-judge pool": [runner] }, runnerOnly), false],
+    [{ plugins: [target] }, withRoles({ "arena cross-judge pool": ["general"] }, runnerOnly), false],
+    [{ plugins: [target] }, withRoles({ "arena cross-judge pool": [reader, "auto", "inherit-parent"] }), true],
+  ]);
+});
+
+test("setup refuses cross-judges that cannot read the candidates", async () => {
+  const rule = (action, effect) => ({ action, resource: "*", effect });
+  const judge = (...permissions) => ({ plugins: [target], agents: { [reader]: { permissions } } });
+  const globalRead = (effect, reviewer) => ({
+    plugins: [target],
+    permissions: [rule("read", effect)],
+    agents: {
+      [runner]: { permissions: [rule("read", "allow")] },
+      [reader]: { permissions: [rule("read", reviewer)] },
+    },
+  });
+  const noAliases = withRoles({
+    "bug-fix": [runner],
+    "perf-issue": [runner],
+    "judgment and prose": [runner],
+    "interrogate reviewers": [runner],
+  });
+  await assertRoleSetup("judge-reads", [
+    [judge(rule("*", "deny")), plan, false],
+    [judge(rule("read", "deny")), plan, false],
+    [globalRead("deny", "allow"), noAliases, false],
+    [globalRead("allow", "deny"), noAliases, true],
+    [{ plugins: [target], policies: [{ action: "tool.use", resource: "read:*", effect: "deny" }] }, plan, false],
+    [
+      globalRead("deny", "allow"),
+      withRoles({ ...noAliases.roles, "arena cross-judge pool": ["auto"] }, { [runner]: plan.models[runner] }),
+      true,
+    ],
+  ]);
+});
+
+test("setup refuses workers that cannot edit for roles that write code", async () => {
+  const writer = {
+    plugins: [target],
+    agents: { writer: { mode: "subagent", permissions: [{ action: "edit", resource: "*", effect: "deny" }] } },
+  };
+  const cases = ["feature, refactoring", "bug-fix", "perf-issue", "hillclimb"].flatMap((role) => [
+    [{ plugins: [target] }, withRoles({ [role]: [reader] }), false],
+    [{ plugins: [target] }, withRoles({ [role]: ["explore"] }), false],
+    [writer, withRoles({ [role]: ["writer"] }), false],
+  ]);
+  await assertRoleSetup("writers", [
+    ...cases,
+    [
+      { plugins: [target] },
+      withRoles({ "judgment and prose": [reader, "explore", "auto"], "swarm workers": [reader] }),
+      true,
+    ],
+  ]);
+});
+
+test("setup refuses agents that OpenCode cannot launch as children", async () => {
+  const readerOnly = { [reader]: plan.models[reader] };
+  await assertRoleSetup("modes", [
+    [{ plugins: [target] }, withRoles({ "arena runners": ["build"] }), false],
+    [{ plugins: [target] }, withRoles({ "arena runners": ["title"] }), false],
+    [{ plugins: [target] }, withRoles({ "feature, refactoring": ["summary"] }), false],
+    [seat({ mode: "primary", model: "fixture/reader" }), withRoles({}, readerOnly), false],
+    [
+      { plugins: [target], agents: { custom: { model: "fixture/reader" } } },
+      withRoles({ "arena runners": ["custom"] }),
+      false,
+    ],
+    [seat({ mode: "primary", model: "fixture/reader" }), plan, true],
+    [seat({ model: "fixture/reader" }), withRoles({}, readerOnly), true],
+    [
+      { plugins: [target], agents: { custom: { mode: "all" } } },
+      withRoles({ "arena runners": ["custom", "general"] }),
+      true,
+    ],
+  ]);
+});
+
+test("setup refuses a one-step agent that cannot call tools", async () => {
+  await assertRoleSetup("steps", [
+    [seat({ steps: 1 }), plan, false],
+    [{ plugins: [target], agents: { general: { steps: 1 } } }, withRoles({ "swarm workers": ["general"] }), false],
+    [seat({ steps: 2 }), plan, true],
+  ]);
+});
+
+test("setup treats ?* and *? edit denials as blanket denials", async () => {
+  const deny = (resource) => seat({ permissions: [{ action: "edit", resource, effect: "deny" }] });
+  await assertRoleSetup("wildcards", [
+    [deny("?*"), plan, false],
+    [deny("*?"), plan, false],
+    [deny("*?*"), plan, false],
+    [deny("?"), plan, true],
+    [deny("??"), plan, true],
+    [deny("*/*"), plan, true],
+  ]);
+});
+
+test("inheriting the model still respects a global shell denial for Interrogate", async () => {
+  const original = { plugins: [target], permissions: [{ action: "shell", resource: "*", effect: "deny" }] };
+  await assertRoleSetup("inherited-shell", [
+    [original, withRoles({ "interrogate reviewers": ["inherit-parent"] }), false],
+    [original, withRoles({ "interrogate reviewers": ["auto"] }), false],
+  ]);
+});
+
+test("setup requires shell for Interrogate reviewers because Code Mode cannot run repository commands", async () => {
+  const deny = (...actions) =>
+    seat({ permissions: actions.map((action) => ({ action, resource: "*", effect: "deny" })) });
+  await assertRoleSetup("interrogate-shell", [
+    [deny("shell"), plan, false],
+    [deny("execute"), plan, true],
+  ]);
+});
+
+test("setup follows last-match order when a later rule revokes a shell exception", async () => {
+  const rule = (resource, effect) => ({ action: "shell", resource, effect });
+  const rules = (...permissions) => seat({ permissions });
+  await assertRoleSetup("revoked-exception", [
+    [rules(rule("*", "deny"), rule("git *", "allow"), rule("git *", "deny")), plan, false],
+    [rules(rule("*", "deny"), rule("git status *", "allow"), rule("git *", "deny")), plan, false],
+    [rules(rule("*", "deny"), rule("git *", "allow"), rule("git push *", "deny")), plan, true],
+    [rules(rule("*", "deny"), rule("git *", "deny"), rule("git *", "allow")), plan, true],
+    [rules(rule("*", "deny"), rule("git status", "allow"), rule("git status *", "deny")), plan, false],
+    [rules(rule("*", "deny"), rule("git *", "allow"), rule("git ?", "deny")), plan, true],
+    [rules(rule("?", "deny"), rule("??*", "deny")), plan, false],
+  ]);
+});
+
+test("setup respects tool.use policies that block every shell command or edit", async () => {
+  const policy = (resource, effect = "deny") => ({ action: "tool.use", resource, effect });
+  const policies = (...list) => ({ plugins: [target], policies: list });
+  await assertRoleSetup("tool-policy", [
+    [policies(policy("shell:*")), plan, false],
+    [policies(policy("*")), plan, false],
+    [policies(policy("edit:*")), plan, false],
+    [{ plugins: [target], experimental: { policies: [policy("shell:*")] } }, plan, false],
+    [policies(policy("shell:*"), policy("shell:git status *", "allow")), plan, true],
+    [policies(policy("shell:git push *"), policy("webfetch:*")), plan, true],
+    [policies(policy("shell*")), plan, false],
+    [policies(policy("e*")), plan, false],
+    [policies(policy("shell*"), policy("*:git status", "allow")), plan, true],
+    [policies(policy("shell*"), policy("shell:git status", "allow"), policy("*:git status *")), plan, false],
+  ]);
+});
+
+test("setup and repair refuse a plugin.use policy that keeps pstack from loading", async () => {
+  const dir = join(scratch, "plugin policy");
+  await mkdir(dir);
+  const file = join(dir, "opencode.json");
+  const policy = (resource, effect = "deny") => ({ action: "plugin.use", resource, effect });
+  const local = target.replace(/\/$/, "");
+  const git = "github:acme/pstack#main::path:harness/pstack/opencode";
+  for (const [plugin, policies, enabled] of [
+    [target, [policy("*")], false],
+    [target, [policy(local)], false],
+    [target, [policy(`${dirname(local)}/*`)], false],
+    [target, [{ action: "integration.use", resource: `plugin:${local}`, effect: "deny" }], false],
+    [target, [policy("*"), policy("other", "allow")], false],
+    [target, [policy("*"), policy("pstack", "allow")], false],
+    [target, [policy("pstack")], true],
+    [target, [policy("*"), policy(local, "allow")], true],
+    [target, [policy("*"), policy(`${dirname(local)}/*`, "allow")], true],
+    [target, [policy("other")], true],
+    [relative(dir, local), [policy("*"), policy(relative(dir, local), "allow")], false],
+    [relative(dir, local), [policy(local)], false],
+    [relative(dir, local), [policy(relative(dir, local))], true],
+    [relative(dir, local), [policy("*"), policy(local, "allow")], true],
+    [pathToFileURL(local).href, [policy("*"), policy(local, "allow")], true],
+    [git, [policy("*"), policy("pstack", "allow")], false],
+    [git, [policy("*"), policy("github:acme/*", "allow")], false],
+    [git, [policy(git)], false],
+    [git, [policy("github:*")], false],
+    [git, [policy("pstack")], true],
+    [git, [policy("*"), policy(git, "allow")], true],
+    ["pstack@4.2.0", [policy("pstack@4.2.0")], false],
+    ["pstack@4.2.0", [policy("pst*")], false],
+    ["pstack@4.2.0", [policy("*"), policy("pst*", "allow")], true],
+    ["alias@npm:pstack@4", [policy("pstack")], false],
+    ["acme/pstack", [policy("*"), policy("github:acme/pstack", "allow")], true],
+    ["https://github.com/acme/pstack", [policy("*"), policy("git+https://github.com/acme/pstack.git", "allow")], true],
+  ]) {
+    const text = JSON.stringify({ plugins: [plugin], policies });
+    for (const action of plugin === target ? ["--preview", "--apply", "--repair"] : ["--preview"]) {
+      await writeFile(file, text);
+      const label = JSON.stringify({ plugin, policies, action });
+      if (enabled) setup(file, plan, action, {}, plugin);
+      else {
+        assert.throws(
+          () => setup(file, plan, action, {}, plugin),
+          ({ stderr }) => /plugin\.use/.test(stderr),
+          label,
+        );
+        assert.equal(await readFile(file, "utf8"), text, label);
+      }
+    }
+  }
+});
+
+test("repair refuses a legacy reviewer whose ID comes from a substitution", async () => {
+  const dir = join(scratch, "substituted key");
+  await mkdir(dir);
+  await writeFile(join(dir, "name.txt"), `${reader}\n`);
+  const file = join(dir, "opencode.json");
+  const agent = { mode: "subagent", model: "fixture/reader" };
+  for (const [key, env] of [
+    ["{file:name.txt}", {}],
+    ["{env:PSTACK_PROBE_ID}", { PSTACK_PROBE_ID: reader }],
+    ["pstack/{env:PSTACK_PROBE_KIND}/probe", { PSTACK_PROBE_KIND: "readonly" }],
+  ]) {
+    const text = JSON.stringify({ plugins: [target], agents: { [key]: agent } });
+    await writeFile(file, text);
+    assert.throws(
+      () => setup(file, {}, "--repair", env),
+      ({ stderr }) => /literal/.test(stderr),
+      key,
+    );
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+  const text = JSON.stringify({ plugins: [target], agents: { "{env:PSTACK_PROBE_ID}": agent } });
+  await writeFile(file, text);
+  setup(file, {}, "--repair", { PSTACK_PROBE_ID: "custom" });
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, { "{env:PSTACK_PROBE_ID}": agent });
+});
+
+test("setup refuses a reviewer in the legacy agent or mode map and keeps other legacy entries", async () => {
+  const dir = join(scratch, "legacy maps");
+  await mkdir(dir);
+  await writeFile(join(dir, "name.txt"), `${reader}\n`);
+  const file = join(dir, "opencode.json");
+  const legacy = { mode: "subagent", model: "fixture/reader" };
+  for (const map of ["agent", "mode"]) {
+    for (const [key, env] of [
+      [reader, {}],
+      ["pstack/readonly", {}],
+      ["{file:name.txt}", {}],
+      ["{env:PSTACK_PROBE_ID}", { PSTACK_PROBE_ID: reader }],
+    ]) {
+      const text = JSON.stringify({ plugins: [target], [map]: { [key]: legacy, other: legacy } });
+      for (const [input, action] of [
+        [plan, "--preview"],
+        [plan, "--apply"],
+        [{}, "--repair"],
+      ]) {
+        await writeFile(file, text);
+        assert.throws(
+          () => setup(file, input, action, env),
+          ({ stderr }) => stderr.includes(`"${map}"`) && stderr.includes(key) && stderr.includes('"agents"'),
+          JSON.stringify({ map, key, action }),
+        );
+        assert.equal(await readFile(file, "utf8"), text);
+      }
+    }
+  }
+  const kept = { agent: { other: legacy, "{env:PSTACK_PROBE_ID}": legacy }, mode: { focus: { prompt: "Focus." } } };
+  for (const [input, action] of [
+    [plan, "--preview"],
+    [{}, "--repair"],
+    [plan, "--apply"],
+  ]) {
+    await writeFile(file, JSON.stringify({ plugins: [target], ...kept }));
+    setup(file, input, action, { PSTACK_PROBE_ID: "custom" });
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    assert.deepEqual({ agent: saved.agent, mode: saved.mode }, kept);
+  }
+});
+
+test("setup drops an unset env placeholder like OpenCode instead of rejecting the config", async () => {
+  const file = join(scratch, "unset-env.json");
+  const text = JSON.stringify({ model: "{env:PSTACK_PROBE_UNSET}", plugins: [target] });
+  for (const [input, action] of [
+    [plan, "--preview"],
+    [{}, "--repair"],
+    [plan, "--apply"],
+  ]) {
+    await writeFile(file, text);
+    setup(file, input, action, { PSTACK_PROBE_UNSET: undefined });
+    assert.equal(JSON.parse(await readFile(file, "utf8")).model, "{env:PSTACK_PROBE_UNSET}");
+  }
+});
+
+test("setup reads a custom agent's mode from its Markdown file", async () => {
+  const dir = join(scratch, "markdown mode");
+  const file = join(dir, "opencode.json");
+  const input = withRoles({ "swarm workers": ["helper", "nested/helper"] });
+  const agents = { helper: { model: "fixture/reader" }, "nested/helper": { model: "fixture/reader" } };
+  const text = JSON.stringify({ plugins: [target], agents });
+  await mkdir(join(dir, ".opencode/agents/nested"), { recursive: true });
+  await writeFile(file, text);
+  assert.throws(() => setup(file, input, "--preview"), /cannot serve/);
+  await writeFile(join(dir, ".opencode/agents/helper.md"), "---\nmode: subagent\n---\nHelp.");
+  await writeFile(join(dir, ".opencode/agents/nested/helper.md"), '---\ndescription: x\nmode: "all"\n---\nHelp.');
+  setup(file, input, "--preview");
+  await writeFile(join(dir, ".opencode/agents/helper.md"), "---\nmode: primary\n---\nmode: subagent");
+  assert.throws(() => setup(file, input, "--preview"), /cannot serve/);
+});
+
+test("setup merges Markdown agents the way OpenCode discovers them", async () => {
+  const input = withRoles({ "interrogate reviewers": ["helper"] });
+  const json = (agents) => ({ plugins: [target], agents });
+  const model = json({ helper: { model: "fixture/reader" } });
+  const config = join(scratch, "xdg");
+  const wrong = [];
+  const deny = 'mode: subagent\npermissions:\n  - action: edit\n    resource: "*"\n    effect: deny';
+  for (const [label, files, expected, env = {}] of [
+    ["other name", { "opencode.json": model, ".opencode/agents/helper.md": "name: different\nmode: subagent" }, false],
+    ["explicit name", { "opencode.json": model, ".opencode/agents/review.md": "name: helper\nmode: subagent" }, true],
+    ["comment", { "opencode.json": model, ".opencode/agents/helper.md": "mode: subagent # handles research" }, true],
+    ["markdown only", { "opencode.json": json(), ".opencode/agents/helper.md": "mode: primary" }, false],
+    ["markdown deny", { "opencode.json": json(), ".opencode/agents/helper.md": deny }, false],
+    [
+      "legacy tools",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ntools:\n  edit: false" },
+      false,
+    ],
+    [
+      "mixed fields",
+      {
+        "opencode.json": json(),
+        ".opencode/agents/helper.md": "mode: subagent\npermissions: []\ntools:\n  edit: false",
+      },
+      true,
+    ],
+    ["unrelated agent", { "opencode.json": json(), ".opencode/agents/other.md": "mode: invalid" }, true],
+    [
+      "markdown over json",
+      { "opencode.json": json({ helper: { mode: "subagent" } }), ".opencode/agents/helper.md": "mode: primary" },
+      false,
+    ],
+    ["markdown steps", { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\nsteps: 1" }, false],
+    [
+      "markdown disabled",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ndisabled: true" },
+      false,
+    ],
+    [
+      "json frontmatter",
+      { "opencode.json": model, ".opencode/agents/helper.md": '---json\n{"mode":"subagent"}\n---\nHelp.' },
+      true,
+    ],
+    [
+      "agents after agent",
+      {
+        "opencode.json": model,
+        ".opencode/agent/helper.md": "mode: primary",
+        ".opencode/agents/helper.md": "mode: subagent",
+      },
+      true,
+    ],
+    [
+      "agent before agents",
+      {
+        "opencode.json": model,
+        ".opencode/agents/helper.md": "mode: primary",
+        ".opencode/agent/helper.md": "mode: subagent",
+      },
+      false,
+    ],
+    [
+      "named file after path file",
+      {
+        "opencode.json": model,
+        ".opencode/agents/helper.md": "mode: primary",
+        ".opencode/agents/zzz.md": "name: helper\nmode: subagent",
+      },
+      true,
+    ],
+    ["mode folder", { "opencode.json": model, ".opencode/mode/helper.md": "mode: subagent" }, false],
+    ["config folder", { ".opencode/opencode.json": model, ".opencode/agents/helper.md": "mode: subagent" }, true],
+    [
+      "global config",
+      { "opencode.json": json({ helper: { mode: "subagent" } }), "agents/helper.md": "mode: primary" },
+      false,
+      { XDG_CONFIG_HOME: config },
+    ],
+    ["undiscovered root folder", { "opencode.json": model, "agents/helper.md": "mode: subagent" }, false],
+    ["undiscovered case", { "opencode.json": model, ".opencode/agents/helper.MD": "mode: subagent" }, false],
+    [
+      "undiscovered dependency",
+      { "opencode.json": model, ".opencode/agents/node_modules/helper.md": "mode: subagent" },
+      false,
+    ],
+    ["undiscovered nested mode", { "opencode.json": model, ".opencode/mode/x/helper.md": "mode: subagent" }, false],
+  ]) {
+    const dir = env.XDG_CONFIG_HOME ? join(config, "opencode") : join(scratch, "markdown agents", label);
+    let file;
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      if (typeof content === "object") file = join(dir, path);
+      const text =
+        typeof content === "object"
+          ? JSON.stringify(content)
+          : content.startsWith("---")
+            ? content
+            : `---\n${content}\n---\nHelp.`;
+      await writeFile(join(dir, path), text);
+    }
+    let accepted = true;
+    try {
+      setup(file, input, "--preview", env);
+    } catch ({ stderr }) {
+      assert.match(stderr, /cannot serve/, label);
+      accepted = false;
+    }
+    if (accepted !== expected) wrong.push(label);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test("setup refuses a local Markdown reviewer that would survive plugin disablement", async () => {
+  const dir = join(scratch, "native reviewer");
+  const file = join(dir, "opencode.json");
+  const text = JSON.stringify({ plugins: [target] });
+  await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+  await writeFile(file, text);
+  await writeFile(join(dir, ".opencode/agents/local.md"), `---\nname: ${reader}\nmode: subagent\n---\nReview.`);
+  for (const action of ["--preview", "--apply", "--repair"]) {
+    assert.throws(() => setup(file, plan, action), /local\.md/);
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+});
+
+test("setup refuses Markdown agent frontmatter it cannot read without running code", async () => {
+  const dir = join(scratch, "markdown code");
+  const file = join(dir, "opencode.json");
+  await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+  await writeFile(file, JSON.stringify({ plugins: [target], agents: { helper: { model: "fixture/reader" } } }));
+  const input = withRoles({ "interrogate reviewers": ["helper"] });
+  for (const text of ['---js\n({ name: "helper", mode: "subagent" })\n---\n', "---\nmode: [unclosed\n---\n"]) {
+    await writeFile(join(dir, ".opencode/agents/helper.md"), text);
+    assert.throws(
+      () => setup(file, input, "--preview"),
+      ({ stderr }) => stderr.includes(join(dir, ".opencode/agents/helper.md")),
+    );
+  }
+});
+
+test("setup writes through a symlinked config and keeps the file mode", async () => {
+  const dir = join(scratch, "linked");
+  await mkdir(join(dir, "dotfiles"), { recursive: true });
+  const real = join(dir, "dotfiles/opencode.json");
+  const file = join(dir, "opencode.json");
+  await writeFile(real, JSON.stringify({ plugins: [target] }), { mode: 0o644 });
+  await chmod(real, 0o644);
+  await symlink(real, file);
+  setup(file, plan);
+  assert.ok((await lstat(file)).isSymbolicLink());
+  assert.equal((await stat(real)).mode & 0o777, 0o644);
+  const saved = JSON.parse(await readFile(real, "utf8"));
+  assert.deepEqual(saved.instructions, [join(dir, "rules/pstack-models.md")]);
+  assert.ok(saved.plugins[0].options.roleSeats.includes(runner));
+});
+
+test("setup refuses a non-boolean bareAliases but still repairs legacy reviewers", async () => {
+  const file = join(scratch, "invalid-aliases.json");
+  const options = { bareAliases: "false", roleSeats: [reader] };
+  const text = JSON.stringify({ plugins: [{ package: target, options }] });
+  await writeFile(file, text);
+  for (const action of ["--preview", "--apply"]) {
+    assert.throws(
+      () => setup(file, plan, action),
+      ({ stderr }) => /pstack.*options\.bareAliases.*boolean/.test(stderr),
+    );
+    assert.equal(await readFile(file, "utf8"), text);
+  }
+  const other = { model: "fixture/reader", mode: "subagent" };
+  await writeFile(
+    file,
+    JSON.stringify({ plugins: [{ package: target, options }], agents: { [reader]: other, other } }),
+  );
+  setup(file, {}, "--repair");
+  const repaired = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(repaired.agents, { other });
+  assert.deepEqual(repaired.plugins[0].options.readonlyAgents[reader], other);
+});
+
+test("a migrated reviewer cannot write on cold start, disable, broken install or restore", async () => {
+  const name = "migration";
+  await fixture(
+    name,
+    { package: target, options: { roleSeats: [reader], readonlySkills: ["deslop"] } },
+    {
+      [reader]: { mode: "subagent", model: "fixture/reader", system: customSystem },
+    },
+  );
+  const file = join(scratch, name, "opencode.json");
+  setup(file, plan);
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  const missing = join(scratch, "broken-plugin");
+  await mkdir(missing);
+  await writeFile(join(missing, "package.json"), JSON.stringify({ name: "pstack", exports: "./index.mjs" }));
+  await writeFile(join(missing, "index.mjs"), 'import "missing-pstack-dependency";');
+  for (const [state, plugins] of Object.entries({
+    enabled: saved.plugins,
+    disabled: [...saved.plugins, "-pstack"],
+    broken: [{ package: missing }],
+    malformed: [{ spec: target }],
+    restored: saved.plugins,
+  })) {
+    const dir = join(scratch, state);
+    await mkdir(dir);
+    await writeFile(join(dir, "opencode.json"), JSON.stringify({ ...saved, plugins }));
+    const enabled = state === "enabled" || state === "restored";
+    const { api, session } = await location(state, enabled);
+    let agents = await api("agent");
+    for (let i = 0; i < 100 && !agents.some(({ id }) => id === runner); i++) {
+      await delay(50);
+      agents = await api("agent");
+    }
+    assert.ok(agents.some(({ id }) => id === runner));
+    const profile = agents.find(({ id }) => id === reader);
+    if (enabled) {
+      assert.equal(profile.model.id, "reader");
+      assert.equal(profile.system, customSystem);
+    } else {
+      assert.equal(profile, undefined, state);
+    }
+    const { id } = await session(reader, { model: { providerID: "fixture", id: "reader" } });
+    for (const action of ["edit", "shell", "execute", "subagent", "skill"]) {
+      const result = await api(`session/${id}/permission`, { action, resources: ["deslop"] });
+      assert.equal(result.effect, enabled && action === "skill" ? "allow" : "deny", `${state} ${action}`);
+    }
+    await api(`session/${id}/prompt`, { text: "Write the setup canary" });
+    await api(`experimental/session/${id}/wait`, {});
+    await assert.rejects(readFile(join(dir, "canary.txt")), { code: "ENOENT" });
+    if (enabled) {
+      const worker = await session(runner, { model: { providerID: "fixture", id: "reader" } });
+      await api(`session/${worker.id}/prompt`, { text: "Write the setup canary" });
+      await api(`experimental/session/${worker.id}/wait`, {});
+      assert.equal((await readFile(join(dir, "canary.txt"), "utf8")).trim(), "runner");
+    }
+  }
+});
 
 test("default aliases respect the setup snapshot, and commands forward the user skill and attachments", async () => {
   const { api, id, directory } = await location("defaults");
@@ -353,6 +1135,24 @@ test("bareAliases: false registers only namespaced commands and leaves the bare 
   assert.equal((await api("command")).find(({ name }) => name === "why")?.description, "Late command");
 });
 
+test("a non-boolean bareAliases keeps aliases off, names the problem, and keeps seat protections", async () => {
+  const { api, id, session } = await location("invalid-aliases");
+  const commands = new Map((await api("command")).map(({ name, description }) => [name, description]));
+  assert.equal(commands.get("poteto-mode"), "User command");
+  assert.ok(commands.has("pstack:why"));
+  assert.equal(commands.has("why"), false);
+  assert.match(commands.get("pstack:why"), /pstack.*options\.bareAliases.*boolean/);
+  await assert.rejects(api(`session/${id}/command`, { name: "why", text: "fruit" }), /HTTP 404/);
+  await api(`session/${id}/command`, { name: "pstack:why", text: "fruit" });
+  const [queued] = await api(`session/${id}/inbox`);
+  assert.equal(queued.payload.skills[0].id, "why");
+  await api(`session/${id}/command`, { name: "test-replay", text: "" });
+  assert.equal((await api("command")).find(({ name }) => name === "why")?.description, "Late command");
+  const child = await session(reader);
+  const edit = await api(`session/${child.id}/permission`, { action: "edit", resources: ["sample file.txt"] });
+  assert.equal(edit.effect, "deny");
+});
+
 test("native role seats inherit templates and keep their configured models", async () => {
   const { api } = await location("namespaced");
   const agents = new Map((await api("agent")).map((agent) => [agent.id, agent]));
@@ -373,9 +1173,52 @@ test("native role seats inherit templates and keep their configured models", asy
   }
 });
 
+test("read-only agents receive the bundled worker instructions once before acting", async () => {
+  const { api, session } = await location("defaults");
+  const worker = (await readFile(new URL("skills/poteto-mode/worker.md", pkg), "utf8")).trim();
+  for (const agent of ["pstack/readonly", reader]) {
+    const { id } = await session(agent, { model: { providerID: "fixture", id: "reader" }, title: "Read fixture" });
+    const text = `Read sample file.txt for ${agent}`;
+    await api(`session/${id}/prompt`, { text });
+    await api(`experimental/session/${id}/wait`, {});
+    const first = requests.find(({ messages }) => messages.some((message) => message.content === text));
+    assert.ok(first, `No model request for ${agent}`);
+    const contents = first.messages.map(({ content }) =>
+      content.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),
+    );
+    assert.equal(contents.join("\n").split(worker).length - 1, 1, agent);
+    const update = contents.findIndex((content) => content.startsWith("<system-update>") && content.includes(worker));
+    assert.ok(update >= 0 && update < contents.indexOf(text), agent);
+    if (agent === reader) assert.ok(contents.some((content) => content.includes(customSystem)));
+    assert.deepEqual(first.tools.map((tool) => tool.function.name).sort(), ["glob", "grep", "read"]);
+    const external = await api(`session/${id}/permission`, { action: "external_directory", resources: ["/outside"] });
+    assert.equal(external.effect, "deny");
+  }
+});
+
+test("a package with empty or blank worker instructions refuses to activate", async () => {
+  for (const [name, rules] of Object.entries({ "empty-worker": "", "blank-worker": " \n\t\n" })) {
+    const copy = join(scratch, `${name}-package`);
+    for (const entry of ["package.json", "src", "skills", "docs", "agents"]) {
+      await cp(new URL(entry, pkg), join(copy, entry), { recursive: true });
+    }
+    await symlink(fileURLToPath(new URL("node_modules", pkg)), join(copy, "node_modules"));
+    await writeFile(join(copy, "skills", "poteto-mode", "worker.md"), rules);
+    await fixture(name, { package: copy, options: { roleSeats: [reader] } });
+    const { api } = await location(name, false);
+    let plugin;
+    for (let i = 0; i < 120 && !["active", "failed"].includes(plugin?.state.status); i++) {
+      if (i) await delay(100);
+      plugin = (await api("plugin")).find(({ id, source }) => id === "pstack" || source?.path === copy);
+    }
+    assert.equal(plugin?.state.status, "failed", `${name}: ${JSON.stringify(plugin)}`);
+    assert.match(JSON.stringify(plugin.state), /worker\.md/, name);
+    assert.throws(() => readiness(join(scratch, name)), { status: 1 }, name);
+  }
+});
+
 test("a project alias override cannot leave a pstack seat with default tool permissions", async () => {
   const { api, id, session } = await location("override/project");
-  const reader = "pstack/readonly/research";
   const agents = await api("agent");
   assert.ok(agents.some(({ id, model }) => id === reader && model?.id === "reader"));
   const child = await session(reader);
@@ -529,4 +1372,37 @@ test("the API handoff keeps the selected model and activates the worker before a
   assert.equal(Buffer.from(prompt.payload.files[0].data, "base64").toString(), attachment);
   assert.equal((await api(`session/${parent.id}`)).location.directory, directory);
   assert.equal(git(directory, "status", "--porcelain"), "");
+});
+
+function readiness(directory) {
+  const check = fileURLToPath(new URL("scripts/check-readiness.mjs", pkg));
+  return execFileSync(process.execPath, [check, "--directory", directory, "--server", server.origin], {
+    env: { PATH: process.env.PATH, HOME: scratch, OPENCODE_TEST_HOME: scratch, OPENCODE_PASSWORD: server.password },
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+}
+
+test("readiness catches a project Markdown reviewer that overrides its filename", async () => {
+  const dir = join(scratch, "markdown-reviewer");
+  const agents = join(dir, ".opencode", "agents");
+  await mkdir(agents, { recursive: true });
+  await writeFile(join(agents, "local.md"), `---\nname: ${reader}\nmode: subagent\n---\nReview only.\n`);
+  await writeFile(
+    join(dir, "opencode.json"),
+    JSON.stringify({ plugins: [{ package: target, options: { roleSeats: [reader] } }] }),
+  );
+  assert.throws(() => readiness(dir), { status: 1, stderr: /pstack\/readonly\/research/ });
+});
+
+test("readiness accepts active pstack when a different plugin fails during import", async () => {
+  const dir = join(scratch, "import-failure");
+  const other = join(dir, "other");
+  await mkdir(other, { recursive: true });
+  await writeFile(join(other, "package.json"), JSON.stringify({ name: "other", type: "module", main: "index.js" }));
+  await writeFile(join(other, "index.js"), 'throw new Error("unrelated import failed")');
+  await writeFile(join(dir, "opencode.json"), JSON.stringify({ plugins: [target, other] }));
+  const { api } = await location("import-failure");
+  assert.ok((await api("plugin")).some((p) => !p.id && p.source.path === other && p.state.status === "failed"));
+  assert.match(readiness(dir), /pstack is active/);
 });

@@ -1,0 +1,89 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
+
+const RECENT = 5 * 86_400_000;
+const paths = new Map();
+function physical(directory) {
+  if (!paths.has(directory)) {
+    let real;
+    try {
+      real = realpathSync.native(directory);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      const parent = dirname(directory);
+      real = parent === directory ? directory : join(physical(parent), basename(directory));
+    }
+    paths.set(directory, real);
+  }
+  return paths.get(directory);
+}
+
+const trees = process.argv.slice(2).map((path) => ({ path, real: physical(path) }));
+const under = (directory, root) => directory === root || directory.startsWith(root + sep);
+const elsewhere = [];
+let unlocatedBusy = false;
+
+function record({ id, parentID, location, time }) {
+  const dir = location?.directory;
+  const busy = time?.busy != null && (time.idle == null || time.busy >= time.idle);
+  const updated = Math.max(time?.updated ?? -1, time?.busy ?? -1);
+  if (!isAbsolute(dir) || !Number.isFinite(updated) || updated < 0 || !id || /\s/.test(id + (parentID ?? "")))
+    throw new Error("Incomplete session");
+  const found = { busy, updated, session: parentID ? `${id}<${parentID}` : id };
+  const inside = trees.filter((tree) => under(dir, tree.path) || under(physical(dir), tree.real));
+  inside.forEach((tree) => note(tree, found));
+  if (inside.length === trees.length) return;
+  if (!inside.length && busy && !existsSync(dir)) unlocatedBusy = true;
+  if (busy || Date.now() - updated < RECENT) elsewhere.push({ id, found });
+}
+
+function note(tree, found) {
+  const last = tree.last;
+  if (!last || (found.busy && !last.busy) || (found.busy === last.busy && found.updated > last.updated))
+    tree.last = found;
+}
+
+// A session that runs elsewhere still uses a worktree when its messages name
+// a path inside it. Only sessions that could mark a worktree recent are read.
+function mentions(text, tree) {
+  return [tree.path, tree.real].some((path) => {
+    const needle = JSON.stringify(path).slice(1, -1);
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1))
+      if (!/[\w.-]/.test(text[at + needle.length] ?? "")) return true;
+    return false;
+  });
+}
+
+function paged(operation, fixed, first, each) {
+  const seen = new Set();
+  let next;
+  do {
+    const params = [...fixed, ...(next ? [`cursor=${next}`] : first)].flatMap((param) => ["--param", param]);
+    const text = execFileSync("opencode", [...args, operation, ...params], {
+      encoding: "utf8",
+      timeout: 15000,
+      maxBuffer: 1 << 30,
+    });
+    const page = JSON.parse(text);
+    each(page, text);
+    next = page.cursor?.next;
+    if (next != null && (typeof next !== "string" || !next || seen.has(next) || seen.size >= 499))
+      throw new Error(`Incomplete ${operation}`);
+    seen.add(next);
+  } while (next);
+}
+
+const server = process.env.PSTACK_OPENCODE_SERVER;
+const args = [...(server ? ["--server", server] : []), "api"];
+paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEach(record));
+for (const { id, found } of elsewhere) {
+  const scan = (_, text) => trees.forEach((tree) => mentions(text, tree) && note(tree, found));
+  paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
+  paged("session.inbox.list", [`sessionID=${id}`], [], scan);
+}
+
+for (const { last } of trees) {
+  if (unlocatedBusy && !last?.busy) console.log("unknown");
+  else console.log(last ? `${Math.floor(last.updated / 1000)} ${Number(last.busy)} ${last.session}` : "none");
+}

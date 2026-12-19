@@ -1,0 +1,384 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+
+const poteto = new URL("../harness/pstack/opencode/skills/poteto-mode/", import.meta.url);
+const SCRIPT = fileURLToPath(new URL("scripts/worktree-audit.sh", poteto));
+const PLAYBOOK = new URL("playbooks/worktree-cleanup.md", poteto);
+const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), "worktree-audit-")));
+after(() => rmSync(SCRATCH, { recursive: true, force: true }));
+
+const tools = ["git", "jq"].map((name) => [
+  name,
+  execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim(),
+]);
+
+function git(cwd, ...args) {
+  return execFileSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  });
+}
+
+function fixture(name = "wt") {
+  const dir = mkdtempSync(join(SCRATCH, "case-"));
+  const repo = join(dir, "repo");
+  const bin = join(dir, "bin");
+  const wt = join(dir, name);
+  mkdirSync(repo);
+  mkdirSync(bin);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@example.invalid");
+  git(repo, "config", "user.name", "t");
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  git(repo, "add", "a.txt");
+  git(repo, "commit", "-qm", "init");
+  git(repo, "worktree", "add", "-q", "--detach", wt, "main");
+  for (const [tool, path] of tools) symlinkSync(path, join(bin, tool));
+  symlinkSync(process.execPath, join(bin, "node"));
+  for (const name of ["gh", "origin"]) {
+    writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  }
+  return { dir, repo, wt, bin };
+}
+
+function stubOpencode(fx, reply = page(), transcripts = {}) {
+  const stub = `#!/usr/bin/env node
+const { appendFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(join(fx.dir, "calls.log"))}, JSON.stringify(args) + "\\n");
+const param = (k) => args.map((a) => a.startsWith(k + "=") ? a.slice(k.length + 1) : null).find((v) => v !== null);
+const transcripts = ${JSON.stringify(transcripts)};
+for (const [operation, key] of [["session.message.list", "messages"], ["session.inbox.list", "inbox"]]) {
+  if (!args.includes(operation)) continue;
+  const data = transcripts[param("sessionID")]?.[key] ?? [];
+  if (data === "fail") process.exit(1);
+  process.stdout.write(JSON.stringify(key === "inbox" ? { data } : { data, cursor: { previous: null, next: null } }));
+  process.exit(0);
+}
+if (!args.includes("session.list")) process.exit(1);
+const reply = ${JSON.stringify(reply)};
+if (reply === "fail") process.exit(1);
+if (typeof reply === "string") { process.stdout.write(reply); process.exit(0); }
+const pages = Array.isArray(reply) ? reply : [reply];
+const res = pages[Number(param("cursor") ?? 0)];
+if (res === "fail" || res === undefined) process.exit(1);
+const dir = param("directory");
+const out = dir === undefined || !Array.isArray(res.data) ? res
+  : { ...res, data: res.data.filter((s) => s.location?.directory === dir) };
+process.stdout.write(JSON.stringify(out));
+`;
+  writeFileSync(join(fx.bin, "opencode"), stub, { mode: 0o755 });
+}
+
+function page(...sessions) {
+  return { data: sessions, cursor: { previous: null, next: null } };
+}
+
+function pages(...lists) {
+  return lists.map((data, i) => ({
+    data,
+    cursor: { previous: null, next: i + 1 < lists.length ? String(i + 1) : null },
+  }));
+}
+
+function session(id, directory, time, extra = {}) {
+  return { id, title: "secret title", location: { directory }, time, ...extra };
+}
+
+const recent = () => ({ created: Date.now() - 60_000, updated: Date.now() - 60_000 });
+const old = () => ({ created: Date.now() - 40 * 86_400_000, updated: Date.now() - 30 * 86_400_000 });
+
+function auditRows(fx) {
+  const res = spawnSync("bash", [SCRIPT, "-b", "main", fx.repo], {
+    encoding: "utf8",
+    env: {
+      PATH: `${fx.bin}:/usr/bin:/bin`,
+      HOME: fx.dir,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const [, header, ...lines] = res.stdout.trimEnd().split("\n");
+  assert.ok(lines.length, res.stdout);
+  const keys = header.split("\t");
+  return lines.map((line) => Object.fromEntries(line.split("\t").map((value, i) => [keys[i], value])));
+}
+
+function audit(fx) {
+  const [row, extra] = auditRows(fx);
+  assert.equal(extra, undefined);
+  assert.equal(row.WORKTREE, fx.wt);
+  return row;
+}
+
+test("a worktree path with spaces keeps its exact path and tracked edits hold it", () => {
+  const fx = fixture("wt 1");
+  stubOpencode(fx);
+  writeFileSync(join(fx.wt, "a.txt"), "changed\n");
+  const r = audit(fx);
+  assert.equal(r.DIRTY, "wip:1");
+  assert.equal(r.BUCKET, "hold-wip");
+});
+
+test("a linked child session in the worktree marks it recent and names the session", () => {
+  const fx = fixture();
+  writeFileSync(join(fx.wt, "receipt.json"), "{}\n");
+  stubOpencode(fx, page(session("ses_child", fx.wt, recent(), { parentID: "ses_parent" })));
+  const r = audit(fx);
+  assert.match(r.LAST_CHAT, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(r.SESSION, "ses_child<ses_parent");
+  assert.equal(r.DIRTY, "untracked:1");
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
+test("a busy session counts as recent even when its last update is old", () => {
+  const fx = fixture();
+  const t = old();
+  stubOpencode(fx, page(session("ses_busy", fx.wt, { ...t, busy: t.updated })));
+  const r = audit(fx);
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
+test("untracked files are never safe to drop and survive the audit", () => {
+  const fx = fixture();
+  stubOpencode(fx);
+  git(fx.repo, "config", "status.showUntrackedFiles", "no");
+  const receipt = join(fx.wt, "receipt.json");
+  writeFileSync(receipt, "{}\n");
+  const r = audit(fx);
+  assert.equal(r.LAST_CHAT, "none");
+  assert.equal(r.DIRTY, "untracked:1");
+  assert.equal(r.BUCKET, "review-untracked");
+  assert.ok(existsSync(receipt));
+});
+
+test("a clean merged worktree with no sessions is safe", () => {
+  const fx = fixture();
+  stubOpencode(fx);
+  const r = audit(fx);
+  assert.equal(r.DIRTY, "clean");
+  assert.equal(r.LAST_CHAT, "none");
+  assert.equal(r.BUCKET, "safe");
+});
+
+for (const [name, reply] of Object.entries({
+  "opencode is missing": undefined,
+  "the session query fails": "fail",
+  "the session query returns invalid JSON": "not json",
+  "the session query lacks a data array": {},
+  "a later page fails": [{ data: [], cursor: { next: "1" } }, "fail"],
+  "a cursor repeats": [{ data: [], cursor: { next: "0" } }],
+  "a session has no usable time": page({ id: "ses_x", location: { directory: "/x" }, time: {} }),
+  "a session has no directory": page({ id: "ses_x", time: recent() }),
+})) {
+  test(`session evidence is unknown, never safe, when ${name}`, () => {
+    const fx = fixture();
+    if (reply !== undefined) stubOpencode(fx, reply);
+    const r = audit(fx);
+    assert.equal(r.LAST_CHAT, "unknown");
+    assert.equal(r.BUCKET, "verify-unknown-chat");
+  });
+}
+
+test("a busy session in a subdirectory of the worktree marks it recent", () => {
+  const fx = fixture("wt with spaces");
+  mkdirSync(join(fx.wt, "pkg"));
+  const t = old();
+  stubOpencode(fx, page(session("ses_sub", join(fx.wt, "pkg"), { ...t, busy: t.updated })));
+  const r = audit(fx);
+  assert.equal(r.SESSION, "ses_sub");
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
+test("a literal backslash in the Git path survives session matching", () => {
+  const fx = fixture("wt\\beta");
+  stubOpencode(fx, page(session("ses_backslash", join(fx.wt, "pkg"), recent())));
+  assert.equal(audit(fx).SESSION, "ses_backslash");
+});
+
+test("a session recorded through a symlink alias counts for the worktree", () => {
+  const fx = fixture();
+  const alias = join(fx.dir, "alias");
+  symlinkSync(fx.wt, alias);
+  mkdirSync(join(fx.wt, "pkg"));
+  stubOpencode(fx, page(session("ses_alias", join(alias, "pkg"), recent())));
+  const r = audit(fx);
+  assert.equal(r.SESSION, "ses_alias");
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
+test("a sibling worktree sharing a name prefix does not lend its sessions", () => {
+  const fx = fixture();
+  stubOpencode(fx, page(session("ses_sib", `${fx.wt}-2`, recent()), session("ses_up", fx.dir, recent())));
+  const r = audit(fx);
+  assert.equal(r.LAST_CHAT, "none");
+  assert.equal(r.BUCKET, "safe");
+});
+
+test("a recent session elsewhere that names a path in the worktree marks it recent", () => {
+  for (const key of ["messages", "inbox"]) {
+    const fx = fixture("wt 1");
+    const text = { type: "user", payload: { text: `Review ${join(fx.wt, "a.txt")}` } };
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [text] } });
+    const r = audit(fx);
+    assert.equal(r.SESSION, "ses_main", key);
+    assert.equal(r.BUCKET, "verify-recent-chat", key);
+  }
+});
+
+test("a recent session in one worktree that names a path in a sibling worktree marks both recent", () => {
+  for (const key of ["messages", "inbox"]) {
+    for (const [home, named] of [
+      ["alpha", "beta"],
+      ["beta", "alpha"],
+    ]) {
+      const fx = fixture("alpha");
+      git(fx.repo, "worktree", "add", "-q", "--detach", join(fx.dir, "beta"), "main");
+      const text = { type: "user", payload: { text: `Review ${join(fx.dir, named, "report.txt")}` } };
+      stubOpencode(fx, page(session("ses_home", join(fx.dir, home), recent())), { ses_home: { [key]: [text] } });
+      const rows = auditRows(fx);
+      assert.deepEqual(
+        rows.map((r) => [r.WORKTREE, r.SESSION, r.BUCKET]).sort(),
+        ["alpha", "beta"].map((name) => [join(fx.dir, name), "ses_home", "verify-recent-chat"]),
+        `${key} ${home}`,
+      );
+    }
+  }
+});
+
+test("a session elsewhere that names only a sibling path leaves the worktree alone", () => {
+  const fx = fixture();
+  const text = { type: "user", payload: { text: `Review ${fx.wt}-2/a.txt and ${fx.wt}.bak` } };
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: [text] } });
+  const r = audit(fx);
+  assert.equal(r.LAST_CHAT, "none");
+  assert.equal(r.BUCKET, "safe");
+});
+
+test("unreadable messages from a recent session elsewhere leave the worktree unverified", () => {
+  const fx = fixture();
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: "fail" } });
+  const r = audit(fx);
+  assert.equal(r.LAST_CHAT, "unknown");
+  assert.equal(r.BUCKET, "verify-unknown-chat");
+});
+
+test("an old idle session elsewhere is not read", () => {
+  const fx = fixture();
+  stubOpencode(fx, page(session("ses_main", fx.repo, old())), { ses_main: { messages: "fail" } });
+  assert.equal(audit(fx).BUCKET, "safe");
+  assert.equal(readFileSync(join(fx.dir, "calls.log"), "utf8").trim().split("\n").length, 1);
+});
+
+test("a linked child session on a later page still marks the worktree recent", () => {
+  const fx = fixture();
+  stubOpencode(
+    fx,
+    pages(
+      [session("ses_other", "/elsewhere", recent())],
+      [session("ses_kid", join(fx.wt, "deep", "er"), recent(), { parentID: "ses_root" })],
+    ),
+  );
+  const r = audit(fx);
+  assert.equal(r.SESSION, "ses_kid<ses_root");
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
+test("an older busy session wins over a newer idle one", () => {
+  const fx = fixture();
+  const t = old();
+  stubOpencode(
+    fx,
+    page(
+      session("ses_idle", fx.wt, { ...t, updated: t.updated + 1000 }),
+      session("ses_busy", join(fx.wt, "x"), { ...t, busy: t.updated }),
+    ),
+  );
+  const r = audit(fx);
+  assert.equal(r.SESSION, "ses_busy");
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
+test("a resumed turn wins over a newer idle session", () => {
+  const fx = fixture();
+  const t = Date.now() - 60_000;
+  stubOpencode(
+    fx,
+    page(
+      session("ses_idle", fx.wt, { created: t + 300, updated: t + 400, busy: t + 310, idle: t + 410 }),
+      session("ses_resumed", join(fx.wt, "pkg"), { created: t, updated: t + 260, busy: t + 261, idle: t + 257 }),
+    ),
+  );
+  assert.equal(audit(fx).SESSION, "ses_resumed");
+});
+
+test("a busy session whose directory was renamed still counts through its symlink alias", () => {
+  const fx = fixture();
+  symlinkSync(fx.wt, join(fx.dir, "alias"));
+  const t = old();
+  stubOpencode(fx, page(session("ses_moved", join(fx.dir, "alias", "empty"), { ...t, busy: t.updated })));
+  const r = audit(fx);
+  assert.equal(r.SESSION, "ses_moved");
+  assert.equal(r.BUCKET, "verify-recent-chat");
+});
+
+test("a busy session with a vanished alias leaves unmatched worktrees unverified", () => {
+  const fx = fixture();
+  const alias = join(fx.dir, "alias");
+  symlinkSync(fx.wt, alias);
+  const t = recent();
+  stubOpencode(fx, page(session("ses_missing", alias, { ...t, busy: t.updated })));
+  rmSync(alias);
+  assert.equal(audit(fx).BUCKET, "verify-unknown-chat");
+});
+
+test("the audit reads one unfiltered snapshot and never prints session titles", () => {
+  const fx = fixture();
+  stubOpencode(fx, page(session("ses_t", fx.wt, recent())));
+  const res = spawnSync("bash", [SCRIPT, "-b", "main", fx.repo], {
+    encoding: "utf8",
+    env: { PATH: `${fx.bin}:/usr/bin:/bin`, HOME: fx.dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  assert.doesNotMatch(res.stdout + res.stderr, /secret title/);
+  const calls = readFileSync(join(fx.dir, "calls.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.equal(calls.length, 1);
+  assert.ok(!calls[0].some((a) => a.startsWith("directory=")), calls[0].join(" "));
+});
+
+test("a failed git status read is unknown and held, not clean", () => {
+  const fx = fixture();
+  stubOpencode(fx);
+  writeFileSync(join(fx.wt, ".git"), "gitdir: /nonexistent\n");
+  const r = audit(fx);
+  assert.equal(r.DIRTY, "unknown");
+  assert.equal(r.BUCKET, "hold-unknown");
+});
+
+test("the cleanup playbook protects untracked output and unknown session evidence", () => {
+  const text = readFileSync(PLAYBOOK, "utf8");
+  assert.doesNotMatch(text, /safe to drop/);
+  assert.match(text, /untracked:N/);
+  assert.match(text, /verify-unknown-chat/);
+  assert.match(text, /OpenCode session/);
+  assert.doesNotMatch(text, /rm -rf/);
+  assert.match(text, /Add `--force` only for a `wip:N` or `untracked:N` worktree the user approved/);
+  assert.equal(text.match(/--force/g).length, 1);
+});
