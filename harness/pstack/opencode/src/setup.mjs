@@ -31,7 +31,7 @@ import {
 } from "jsonc-parser"
 import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
-import { allowsNonemptyResource, wildcard } from "./permissions.mjs"
+import { allowsExternalFile, allowsNonemptyResource, wildcard } from "./permissions.mjs"
 import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const budgets = { small: "medium", medium: "high", large: "xhigh" }
@@ -172,10 +172,8 @@ const abilities = {
   shell: { text: "run shell commands" },
   outside: {
     text: "reach directories outside the project",
-    checks: [
-      ["external_directory", absolute],
-      ["read", absolute],
-    ],
+    actions: ["external_directory", "read"],
+    allows: (sides) => allowsExternalFile(...sides.map((layers) => [...layers, absolute])),
   },
 }
 const reviewerActions = ["read", "external_directory"]
@@ -350,19 +348,17 @@ function checkRole(role, id, agent, effective) {
   const layers = isReviewer(id)
     ? [[...local, ...permissions], local]
     : [[...defaults, ...permissions, ...local]]
-  const denied = ([action, only]) =>
-    (isReviewer(id) && !reviewerActions.includes(action)) ||
-    !allowsNonemptyResource(
-      [
-        ...layers.map((rules) => ({
-          rules: rules.filter((rule) => wildcard(rule.action, action)),
-        })),
-        { rules: statements(effective, "tool.use"), prefix: `${action}:` },
-        ...(only ? [only] : []),
-      ],
-      action,
-    )
-  if (needs[role].some((need) => (abilities[need]?.checks ?? [[need]]).some(denied)))
+  const layersFor = (action) => [
+    ...layers.map((rules) => ({ rules: rules.filter((rule) => wildcard(rule.action, action)) })),
+    { rules: statements(effective, "tool.use"), prefix: `${action}:` },
+  ]
+  const able = (need) => {
+    const { actions = [need], allows = ([layers]) => allowsNonemptyResource(layers, need) } =
+      abilities[need] ?? {}
+    if (isReviewer(id) && actions.some((action) => !reviewerActions.includes(action))) return false
+    return allows(actions.map(layersFor))
+  }
+  if (!needs[role].every(able))
     fail(
       `Choose an agent allowed to ${new Intl.ListFormat("en").format(needs[role].map((need) => abilities[need]?.text ?? need))}.`,
     )
