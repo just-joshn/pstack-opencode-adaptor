@@ -2324,6 +2324,30 @@ test("a migrated reviewer cannot write on cold start, disable, broken install or
   }
 });
 
+test("overnight playbooks route users to native wakes", async () => {
+  const playbooks = [
+    "skills/poteto-mode/playbooks/autonomous-run.md",
+    "skills/poteto-mode/playbooks/autopilot-full.md",
+    "docs/guide/07-overnight.md",
+  ];
+  for (const path of playbooks) {
+    const text = await readFile(new URL(path, pkg), "utf8");
+    assert.match(text, /opencode\.md#overnight-wakes/, path);
+  }
+});
+
+test("skill-authoring playbooks route users to native authoring", async () => {
+  const playbooks = [
+    "skills/poteto-mode/playbooks/authoring-a-skill.md",
+    "skills/automate-me/SKILL.md",
+    "docs/guide/09-make-it-yours.md",
+  ];
+  for (const path of playbooks) {
+    const text = await readFile(new URL(path, pkg), "utf8");
+    assert.match(text, /opencode\.md#author-a-skill/, path);
+  }
+});
+
 test("default aliases respect the setup snapshot, and commands forward the user skill and attachments", async () => {
   const { api, id, directory } = await location("defaults");
   const commands = async () => new Map((await api("command")).map(({ name, description }) => [name, description]));
