@@ -493,11 +493,6 @@ function setup() {
     throw new Error("Invalid reviewer settings")
   // OpenCode passes plugin options with unset placeholders as empty strings.
   const applied = decodeReviewers(expanded(reviewers, base, true))
-  for (const id of selected) {
-    const settings = isReviewer(id) ? applied[id] : effective.agents?.[id]
-    if (settings?.disabled || !(models[id] ?? settings?.model))
-      throw new Error(`No enabled model for ${id}`)
-  }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   // jsonc-parser's append edit puts the new item before comments on the old last item.
   const appendItems = (path, items) => {
@@ -544,6 +539,10 @@ function setup() {
       throw new Error(
         `${id} would run ${agent.model} from ${agent.modelFile}, not ${model}. Remove the model from that file or choose ${agent.model}.`,
       )
+  }
+  for (const id of selected) {
+    const settings = isReviewer(id) ? applied[id] : local.get(id)
+    if (settings?.disabled || !settings?.model) throw new Error(`No enabled model for ${id}`)
   }
   for (const [role, id] of checks) {
     const agent = isReviewer(id) ? applied[id] : local.get(id)
