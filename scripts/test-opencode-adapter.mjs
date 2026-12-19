@@ -98,12 +98,18 @@ const nativeGatewayMaxModels = {
 };
 const nativeEffortAliases = {
   "openai-compatible-responses": "reasoningEffort",
+  "amazon-bedrock/mantle/chat": "reasoningEffort",
+  "amazon-bedrock/mantle/messages": "effort",
+  azure: "reasoningEffort",
   "azure/chat": "reasoningEffort",
+  "azure/messages": "effort",
   "azure/responses": "reasoningEffort",
   "google-vertex/chat": "reasoningEffort",
   "google-vertex/responses": "reasoningEffort",
   "google-vertex/messages": "effort",
 };
+const azureResponsesAliases = ["azure", "azure/responses"];
+const vertexThinkingAliases = ["google-vertex", "google-vertex/gemini", "google-vertex/interactions"];
 const nativeHighModels = [
   "google/gemini-helium",
   "xai/grok-4.7",
@@ -158,13 +164,20 @@ const mixedEffortCases = [
   [{ model: "openrouter/budget#tokens", target: "xhigh", efforts: { tokens: "high" } }, { issue: confirmEffort }],
   [{ model: "openrouter/reasoner#mixed-flat", target: "xhigh" }, { issue: confirmEffort }],
   ...Object.keys(nativeEffortAliases).flatMap((route) => {
-    const model = `fixture-${route.replace("/", "-")}/worker`;
+    const model = `fixture-${route.replaceAll("/", "-")}/worker`;
     return [
       [{ model: `${model}#max` }, { issue: cap }],
       [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#xhigh` }],
     ];
   }),
-  [{ model: "fixture-azure-responses/worker#persistent", target: "xhigh" }, { issue: confirmEffort }],
+  ...azureResponsesAliases.map((route) => [
+    { model: `fixture-${route.replaceAll("/", "-")}/worker#persistent`, target: "xhigh" },
+    { issue: confirmEffort },
+  ]),
+  ...vertexThinkingAliases.map((route) => {
+    const model = `fixture-${route.replaceAll("/", "-")}/worker`;
+    return [{ model, target: "high" }, { model: `${model}#deep` }];
+  }),
   ...Object.entries(nativeGatewayMaxModels).flatMap(([model, variant]) => [
     [{ model: `${model}#max` }, { issue: cap }],
     [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#${variant}` }],
@@ -593,7 +606,7 @@ async function fixture(name, plugin, agents = {}) {
           },
           ...Object.fromEntries(
             Object.entries(nativeEffortAliases).map(([route, setting]) => [
-              `fixture-${route.replace("/", "-")}`,
+              `fixture-${route.replaceAll("/", "-")}`,
               {
                 package: `@opencode/ai/providers/${route}`,
                 settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
@@ -601,7 +614,7 @@ async function fixture(name, plugin, agents = {}) {
                   worker: {
                     variants: [
                       ...["xhigh", "max"].map((id) => ({ id, settings: { [setting]: id } })),
-                      ...(route === "azure/responses"
+                      ...(azureResponsesAliases.includes(route)
                         ? [
                             {
                               id: "persistent",
@@ -613,6 +626,29 @@ async function fixture(name, plugin, agents = {}) {
                           ]
                         : []),
                     ],
+                  },
+                },
+              },
+            ]),
+          ),
+          ...Object.fromEntries(
+            vertexThinkingAliases.map((route) => [
+              `fixture-${route.replaceAll("/", "-")}`,
+              {
+                package: `@opencode/ai/providers/${route}`,
+                settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+                models: {
+                  worker: {
+                    variants: [
+                      ["light", "low"],
+                      ["deep", "high"],
+                    ].map(([id, thinkingLevel]) => ({
+                      id,
+                      settings:
+                        route === "google-vertex/interactions"
+                          ? { thinkingLevel }
+                          : { thinkingConfig: { thinkingLevel } },
+                    })),
                   },
                 },
               },
