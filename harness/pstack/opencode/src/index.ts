@@ -76,6 +76,7 @@ export default Plugin.define({
       readMarkdown(new URL("agents/comment-sicko.md", root)),
       readFile(worker, "utf8"),
     ])
+    if (!workerRules.trim()) throw new Error(`${worker}: expected worker rules`)
     const readonlyRules = `The bundled worker.md follows. This satisfies any kickoff instruction to read it. Do not open the file.\n\n${workerRules}`
 
     await ctx.skill.transform((editor) => {

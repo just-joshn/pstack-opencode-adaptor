@@ -33,8 +33,8 @@ function record({ id, parentID, location, time }) {
   const found = { busy, updated, session: parentID ? `${id}<${parentID}` : id };
   const inside = trees.filter((tree) => under(dir, tree.path) || under(physical(dir), tree.real));
   inside.forEach((tree) => note(tree, found));
-  if (inside.length) return;
-  if (busy && !existsSync(dir)) unlocatedBusy = true;
+  if (inside.length === trees.length) return;
+  if (!inside.length && busy && !existsSync(dir)) unlocatedBusy = true;
   if (busy || Date.now() - updated < RECENT) elsewhere.push({ id, found });
 }
 
