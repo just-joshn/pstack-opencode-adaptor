@@ -42,6 +42,7 @@ process.stdout.write(typeof r === "string" ? r : JSON.stringify({ location: { di
   );
   return {
     bin,
+    log,
     calls: () =>
       readFileSync(log, "utf8")
         .trim()
@@ -50,15 +51,27 @@ process.stdout.write(typeof r === "string" ? r : JSON.stringify({ location: { di
   };
 }
 
-function run(bin, args = []) {
+function run(bin, args = [], nodeArgs = []) {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      [check, "--directory", "/proj", "--interval", "10", ...args],
+      [...nodeArgs, check, "--directory", "/proj", "--interval", "10", ...args],
       { env: { ...process.env, OPENCODE_BIN: bin }, timeout: 20_000 },
       (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr }),
     );
   });
+}
+
+const readinessTimeout = 10_000;
+function runUntilFirstReply(reply) {
+  const { bin, log } = fake([reply]);
+  const clock = `import { existsSync } from "node:fs";
+    Date.now = () => existsSync(${JSON.stringify(log)}) ? ${readinessTimeout} : 0;`;
+  return run(
+    bin,
+    ["--timeout", String(readinessTimeout)],
+    ["--import", `data:text/javascript,${encodeURIComponent(clock)}`],
+  );
 }
 
 test("waits through the empty first answer for the location, then reports active", async () => {
@@ -236,17 +249,15 @@ test("passes --server through to opencode", async () => {
 });
 
 test("reports a missing plugin after the bounded wait", async () => {
-  const f = fake([[], [builtin]]);
-  const r = await run(f.bin, ["--timeout", "300"]);
+  const r = await runUntilFirstReply([builtin]);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /pstack is not installed for \/proj/);
 });
 
 test("reports a location that never loads as a timeout, not as missing", async () => {
-  const f = fake([[]]);
-  const r = await run(f.bin, ["--timeout", "300"]);
+  const r = await runUntilFirstReply([]);
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /did not load plugins for \/proj within 300 ms/);
+  assert.match(r.stderr, new RegExp(`did not load plugins for /proj within ${readinessTimeout} ms`));
 });
 
 test("reports a plugin that failed to load, with its source", async () => {
