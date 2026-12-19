@@ -150,6 +150,18 @@ For one reviewer the plugin entry looks like this:
 {"package":"/installed/pstack","options":{"roleSeats":["pstack/readonly/other"],"readonlyAgents":{"pstack/readonly/other":{"mode":"subagent","model":"another/model"}}}}
 ```
 
+## Author a skill
+
+When upstream calls for Cursor's `create-skill`, [create a native OpenCode skill](https://opencode.ai/docs/skills/#create) at `.opencode/skills/<skill-id>/SKILL.md` in the target project, or revise the existing `SKILL.md` in place. Use `~/.config/opencode/skills/` for a personal skill outside the project. Put supporting files beside `SKILL.md` and write their paths relative to that file.
+
+Use a unique lowercase kebab-case directory name as the ID. Set `name` and a `description` that says when to use the skill. Check the frontmatter, supporting files, and cross-skill links before testing discovery.
+
+From the target worktree, run `opencode api skill.list --param "location[directory]=$PWD"` to query the [OpenCode skill catalog](https://opencode.ai/docs/build/api/#skill.list). Verify that the ID resolves to the intended file and that the catalog shows the current description and body. Load the skill by ID with the `skill` tool or `@<skill-id>`.
+
+If the catalog stays stale, [reload the server's locations](https://opencode.ai/docs/build/api/#location.reload) with `opencode api location.reload` and check again. Reloading cancels pending permissions and forms on that server.
+
+Continue the calling workflow's style checks, tests, and PR steps.
+
 ## Paths
 
 | Cursor | OpenCode |

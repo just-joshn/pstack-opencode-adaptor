@@ -157,7 +157,7 @@ For a run that drifts, [`references/prompting.md`](references/prompting.md) has 
 
 - [`/automate-me`](../automate-me/SKILL.md) drafts a personal mode skill from the user's own history, to use alongside `/poteto-mode`.
 - [`/reflect`](../reflect/SKILL.md) after a session turns its lessons into skill edits the user approves.
-- `/poteto-mode write a skill for <workflow>` runs the authoring playbook. The eval playbook tests a skill change blind.
+- `/poteto-mode write a skill for <workflow>` runs the [authoring playbook](../poteto-mode/playbooks/authoring-a-skill.md). It creates or revises a native OpenCode skill, checks discovery, and keeps the usual validation and PR steps. Load the resulting skill with `@<skill-id>`. The eval playbook tests a skill change blind.
 - Fix a misbehaving skill in its own PR, not inside the feature work where it went wrong.
 
 [Guide page 9](../../docs/guide/09-make-it-yours.md) covers each of these.

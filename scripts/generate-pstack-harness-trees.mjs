@@ -132,6 +132,8 @@ const INSTALL_REPLACEMENTS = [
 
 // Top-level await keeps Node 26 from printing a source frame for a caught view error.
 const STATECHART_WORKER = "skills/statechart/scripts/worker.ts";
+const AUTOMATE_ME = "skills/automate-me/SKILL.md";
+const AUTHORING_GUIDE = "docs/guide/09-make-it-yours.md";
 const SOURCE_REPLACEMENTS = [
   {
     path: "skills/poteto-mode/playbooks/autonomous-run.md",
@@ -246,6 +248,107 @@ const SOURCE_REPLACEMENTS = [
     count: 1,
     find: "path.relative(second, launcher)",
     replace: "path.relative(fs.realpathSync(second), launcher)",
+  },
+  {
+    path: "skills/poteto-mode/playbooks/authoring-a-skill.md",
+    count: 1,
+    find: "Use the **create-skill** skill (Cursor's built-in for authoring SKILL.md files).",
+    replace: `Follow [Author a skill](../../../${ADAPTER}#author-a-skill) to create or revise the native OpenCode skill.`,
+  },
+  {
+    path: "skills/poteto-mode/playbooks/authoring-a-skill.md",
+    count: 1,
+    find: "referenced files exist, cross-skill links resolve.",
+    replace: "referenced files exist, and cross-skill links resolve. Verify discovery in the OpenCode skill catalog.",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "via create-skill + unslop",
+    replace: "with native OpenCode authoring and unslop",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "This skill orchestrates three others: an inline mining pass (see step 1), Cursor's built-in `create-skill` (authoring), and the **unslop** skill (prose discipline). It sequences them. It doesn't replace them.",
+    replace: "Mine the user's history, draft or revise a native OpenCode skill, then apply the **unslop** skill.",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 2,
+    find: "~/.cursor/skills/",
+    replace: "~/.config/opencode/skills/",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 4,
+    find: "`.cursor/skills/",
+    replace: "`.opencode/skills/",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "Use Cursor's built-in `create-skill` skill to author the skill. Placement:",
+    replace: `Follow [Author a skill](../../${ADAPTER}#author-a-skill) to create or revise the skill and verify discovery. Placement:`,
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "trigger on their name + `/<handle>-mode` +",
+    replace: "trigger on their name + `@<handle>-mode` +",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "follow `create-skill`'s YAML rules. Keep `description`",
+    replace: "keep `description`",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "Opt out only if the user explicitly wants their mode to apply on every turn.",
+    replace: "Remove it only if the user wants OpenCode to advertise the mode to the model.",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "Apply the **unslop** skill and `create-skill`'s writing guidelines to every line.",
+    replace:
+      "Apply the **unslop** skill to every line. Keep only instructions that change what the agent does. Verify discovery again after the final edits.",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "A `create-skill`-style test/iterate benchmark loop isn't useful here.",
+    replace: "Skip the structural benchmark loop.",
+  },
+  {
+    path: AUTOMATE_ME,
+    count: 1,
+    find: "`create-skill` alone, no mining required.",
+    replace:
+      "use the [Authoring a skill playbook](../poteto-mode/playbooks/authoring-a-skill.md) without mining history.",
+  },
+  {
+    path: AUTHORING_GUIDE,
+    count: 1,
+    find: "It drafts `.cursor/skills/<your-name>-mode/SKILL.md` through Cursor's built-in `create-skill` flow, runs the draft through [`/unslop`](../../skills/unslop/SKILL.md), and opens a PR from a worktree so you review it like any other change.",
+    replace:
+      "It drafts `.opencode/skills/<your-name>-mode/SKILL.md` and checks discovery in the OpenCode skill catalog. It runs the draft through [`/unslop`](../../skills/unslop/SKILL.md) and opens a PR from a worktree so you can review it.",
+  },
+  {
+    path: AUTHORING_GUIDE,
+    count: 1,
+    find: "which routes through Cursor's built-in `create-skill`, validates the frontmatter and links, and ships the result through the Opening a PR playbook.",
+    replace:
+      "which [creates or revises a native OpenCode skill](../harness/opencode.md#author-a-skill). The playbook validates the frontmatter and links, checks the live skill catalog, and ships the result through the Opening a PR playbook.",
+  },
+  {
+    path: "skills/poteto-help/SKILL.md",
+    count: 1,
+    find: "runs the authoring playbook. The eval playbook tests a skill change blind.",
+    replace:
+      "runs the [authoring playbook](../poteto-mode/playbooks/authoring-a-skill.md). It creates or revises a native OpenCode skill, checks discovery, and keeps the usual validation and PR steps. Load the resulting skill with `@<skill-id>`. The eval playbook tests a skill change blind.",
   },
 ];
 
