@@ -10,7 +10,7 @@ const adapter = fileURLToPath(new URL("docs/harness/opencode.md", root))
 const worker = fileURLToPath(new URL("skills/poteto-mode/worker.md", root))
 const bootstrap = "pstack/bootstrap"
 const denyAll = { action: "*", resource: "*", effect: "deny" } as const
-const readonlyActions = ["read", "glob", "grep"]
+const readonlyActions = ["read", "glob", "grep", "external_directory"]
 
 type AgentProfile = {
   description: string

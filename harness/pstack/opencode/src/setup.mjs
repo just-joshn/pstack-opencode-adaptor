@@ -145,11 +145,13 @@ const needs = {
   hillclimb: ["edit"],
   "judgment and prose": ["read"],
   "arena runners": ["edit"],
-  "arena cross-judge pool": ["read"],
+  "arena cross-judge pool": ["read", "external_directory"],
   "swarm workers": ["read", "edit", "shell"],
   "interrogate reviewers": ["edit", "shell"],
 }
 const roles = Object.keys(needs)
+const abilities = { external_directory: "reach directories outside the project" }
+const reviewerActions = ["read", "external_directory"]
 
 const configFolders = [
   join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode"),
@@ -321,13 +323,16 @@ function checkRole(role, id, agent, effective) {
     ? [...local, ...permissions]
     : [...defaults, ...permissions, ...local]
   const denied = (action) =>
-    (isReviewer(id) && action !== "read") ||
+    (isReviewer(id) && !reviewerActions.includes(action)) ||
     !allowsNonemptyResource(
       rules.filter((rule) => wildcard(rule.action, action)),
       statements(effective, "tool.use"),
       action,
     )
-  if (needs[role].some(denied)) fail(`Choose an agent allowed to ${needs[role].join(" and ")}.`)
+  if (needs[role].some(denied))
+    fail(
+      `Choose an agent allowed to ${needs[role].map((need) => abilities[need] ?? need).join(" and ")}.`,
+    )
 }
 
 function setup() {
