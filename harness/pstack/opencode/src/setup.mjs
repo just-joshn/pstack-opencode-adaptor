@@ -144,16 +144,18 @@ const builtins = {
   summary: { mode: "primary", permissions: [denyAll] },
   compaction: { mode: "primary" },
 }
+// Every role reads pstack's instructions in the installed plugin and may work in a worktree
+// outside the project.
 const needs = {
-  "feature, refactoring": ["edit"],
-  "bug-fix": ["edit"],
-  "perf-issue": ["edit"],
-  hillclimb: ["edit"],
-  "judgment and prose": ["read"],
-  "arena runners": ["edit"],
+  "feature, refactoring": ["read", "edit", "outside"],
+  "bug-fix": ["read", "edit", "outside"],
+  "perf-issue": ["read", "edit", "outside"],
+  hillclimb: ["read", "edit", "outside"],
+  "judgment and prose": ["read", "outside"],
+  "arena runners": ["read", "edit", "outside"],
   "arena cross-judge pool": ["read", "outside"],
-  "swarm workers": ["read", "edit", "shell"],
-  "interrogate reviewers": ["edit", "shell"],
+  "swarm workers": ["read", "edit", "shell", "outside"],
+  "interrogate reviewers": ["read", "edit", "shell", "outside"],
 }
 const roles = Object.keys(needs)
 // OpenCode checks a path outside the project as a canonical absolute path.
@@ -167,6 +169,7 @@ const absolute = {
   ],
 }
 const abilities = {
+  shell: { text: "run shell commands" },
   outside: {
     text: "reach directories outside the project",
     checks: [
@@ -361,7 +364,7 @@ function checkRole(role, id, agent, effective) {
     )
   if (needs[role].some((need) => (abilities[need]?.checks ?? [[need]]).some(denied)))
     fail(
-      `Choose an agent allowed to ${needs[role].map((need) => abilities[need]?.text ?? need).join(" and ")}.`,
+      `Choose an agent allowed to ${new Intl.ListFormat("en").format(needs[role].map((need) => abilities[need]?.text ?? need))}.`,
     )
 }
 
