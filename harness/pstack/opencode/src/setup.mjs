@@ -315,7 +315,8 @@ function localAgents(base, config, checks) {
           ...(data.model && { model: reference(data.model, data.variant) }),
         }
     if (!fields) throw new Error(`Invalid agent file: ${path}`)
-    const previous = found.get(id)
+    const earlier = found.get(id)
+    const previous = earlier?.disabled ? { recreated: true } : earlier
     found.set(id, {
       ...previous,
       ...fields,
@@ -330,6 +331,7 @@ function localAgents(base, config, checks) {
 function mode(id, agent) {
   if (isReviewer(id)) return "subagent"
   if (agent?.mode) return agent.mode
+  if (agent?.recreated) return "primary"
   if (Object.hasOwn(builtins, id)) return builtins[id].mode
   return agent && !seatID.test(id) ? "primary" : "subagent"
 }
@@ -374,7 +376,8 @@ function checkRole(role, id, agent, effective) {
     if (aliases.includes(id)) return
     if (!isReviewer(id)) fail("Choose a pstack/readonly seat.")
   }
-  const defaults = Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
+  const defaults =
+    !agent?.recreated && Object.hasOwn(builtins, id) ? (builtins[id].permissions ?? []) : []
   const local = (agent?.permissions ?? []).map(expandHome)
   // OpenCode applies global rules after plugin transforms and before native agent settings.
   // pstack's hook then gives a reviewer's own rules the last word, except over a configured deny.
@@ -564,7 +567,7 @@ function setup() {
   const local = localAgents(base, planned, checks)
   for (const [id, model] of Object.entries(models)) {
     const agent = local.get(id)
-    if (!isReviewer(id) && agent.model !== model)
+    if (!isReviewer(id) && agent?.model && agent.model !== model)
       throw new Error(
         `${id} would run ${agent.model} from ${agent.modelFile}, not ${model}. Remove the model from that file or choose ${agent.model}.`,
       )
