@@ -526,6 +526,57 @@ test("setup accepts only read-only reviewers or aliases as Arena cross-judges", 
   ]);
 });
 
+test("setup refuses cross-judges that cannot read the candidates", async () => {
+  const rule = (action, effect) => ({ action, resource: "*", effect });
+  const judge = (...permissions) => ({ plugins: [target], agents: { [reader]: { permissions } } });
+  const globalRead = (effect, reviewer) => ({
+    plugins: [target],
+    permissions: [rule("read", effect)],
+    agents: {
+      [runner]: { permissions: [rule("read", "allow")] },
+      [reader]: { permissions: [rule("read", reviewer)] },
+    },
+  });
+  const noAliases = withRoles({
+    "bug-fix": [runner],
+    "perf-issue": [runner],
+    "judgment and prose": [runner],
+    "interrogate reviewers": [runner],
+  });
+  await assertRoleSetup("judge-reads", [
+    [judge(rule("*", "deny")), plan, false],
+    [judge(rule("read", "deny")), plan, false],
+    [globalRead("deny", "allow"), noAliases, false],
+    [globalRead("allow", "deny"), noAliases, true],
+    [{ plugins: [target], policies: [{ action: "tool.use", resource: "read:*", effect: "deny" }] }, plan, false],
+    [
+      globalRead("deny", "allow"),
+      withRoles({ ...noAliases.roles, "arena cross-judge pool": ["auto"] }, { [runner]: plan.models[runner] }),
+      true,
+    ],
+  ]);
+});
+
+test("setup refuses workers that cannot edit for roles that write code", async () => {
+  const writer = {
+    plugins: [target],
+    agents: { writer: { mode: "subagent", permissions: [{ action: "edit", resource: "*", effect: "deny" }] } },
+  };
+  const cases = ["feature, refactoring", "bug-fix", "perf-issue", "hillclimb"].flatMap((role) => [
+    [{ plugins: [target] }, withRoles({ [role]: [reader] }), false],
+    [{ plugins: [target] }, withRoles({ [role]: ["explore"] }), false],
+    [writer, withRoles({ [role]: ["writer"] }), false],
+  ]);
+  await assertRoleSetup("writers", [
+    ...cases,
+    [
+      { plugins: [target] },
+      withRoles({ "judgment and prose": [reader, "explore", "auto"], "swarm workers": [reader] }),
+      true,
+    ],
+  ]);
+});
+
 test("setup refuses agents that OpenCode cannot launch as children", async () => {
   const readerOnly = { [reader]: plan.models[reader] };
   await assertRoleSetup("modes", [
