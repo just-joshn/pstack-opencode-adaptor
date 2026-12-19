@@ -86,14 +86,23 @@ function search(start, expand, found, action) {
   return false
 }
 
-function reachesAllowed(side, state, action, chars = (state) => characters(side, state)) {
-  const expand = (state) => [...chars(state)].map((char) => advance(side, state, char))
-  return search(state, expand, (state) => allows(side, state), action)
-}
-
 export function allowsNonemptyResource(layers, action) {
   const side = compile(layers)
-  return reachesAllowed(side, side.start, action)
+  const expand = (state) => [...characters(side, state)].map((char) => advance(side, state, char))
+  return search(side.start, expand, (state) => allows(side, state), action)
+}
+
+// OpenCode canonicalizes a path outside the project, so no segment is empty, `.` or `..`,
+// except the leading `//` of a Windows UNC path. Returns undefined for a step no path takes.
+function segment(current, char) {
+  if (char === "/") {
+    if (current === "start") return "root"
+    if (current === "root" && process.platform === "win32") return ""
+    return current === "name" ? "" : undefined
+  }
+  if (current === "name" || current === "..") return "name"
+  if (current === ".") return char === "." ? ".." : "name"
+  return char === "." ? "." : "name"
 }
 
 // OpenCode checks a file outside the project as `<directory>/*` against `external_directory`,
@@ -102,15 +111,26 @@ export function allowsExternalFile(directoryLayers, fileLayers) {
   const action = "external_directory and read"
   const directory = compile(directoryLayers)
   const file = compile(fileLayers)
-  const name = (state) => [...characters(file, state)].filter((char) => char !== "/")
-  const expand = ({ states: [d, f] }) =>
-    [...new Set([...characters(directory, d), ...characters(file, f), "/"])].map((char) => ({
-      states: [advance(directory, d, char), advance(file, f, char)],
-      boundary: char === "/",
-    }))
+  const expandName = ({ state, segment: current }) =>
+    [...characters(file, state)]
+      .filter((char) => char !== "/")
+      .map((char) => ({ state: advance(file, state, char), segment: segment(current, char) }))
+  const foundName = ({ state, segment: current }) => current === "name" && allows(file, state)
+  const expand = ({ states: [d, f], segment: current }) =>
+    [...new Set([...characters(directory, d), ...characters(file, f), "/"])].flatMap((char) => {
+      const next = segment(current, char)
+      if (next === undefined) return []
+      return [
+        {
+          states: [advance(directory, d, char), advance(file, f, char)],
+          segment: next,
+          boundary: char === "/",
+        },
+      ]
+    })
   const found = ({ states: [d, f], boundary }) =>
     boundary &&
     allows(directory, advance(directory, d, "*")) &&
-    reachesAllowed(file, f, action, name)
-  return search({ states: [directory.start, file.start], boundary: false }, expand, found, action)
+    search({ state: f, segment: "" }, expandName, foundName, action)
+  return search({ states: [directory.start, file.start], segment: "start" }, expand, found, action)
 }
