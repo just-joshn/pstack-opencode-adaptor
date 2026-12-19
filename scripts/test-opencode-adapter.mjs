@@ -2516,7 +2516,10 @@ test("Claude Agent receives writer instructions without changing the saved promp
     join(directory, "opencode.json"),
     JSON.stringify({
       update: "disable",
-      enabled_providers: ["claude-agent"],
+      policies: [
+        { action: "provider.use", resource: "*", effect: "deny" },
+        { action: "provider.use", resource: "claude-agent", effect: "allow" },
+      ],
       providers: { "claude-agent": { settings: { baseURL: "http://127.0.0.1:9" } } },
       plugins: [{ package: target, options: { roleSeats: [customWriter] } }],
       agents: { [customWriter]: { system } },

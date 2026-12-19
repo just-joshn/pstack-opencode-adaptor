@@ -19,6 +19,7 @@
 ### Fixed
 
 - Read-only workers receive their instructions before the task on first and resumed requests, including when they have a custom prompt. A missing or blank `worker.md` stops plugin activation.
+- Poteto writers keep their bundled instructions when a native `system` prompt is configured. OpenCode sends both on each model step without changing saved conversation history.
 - Setup preserves `{env:...}` and `{file:...}` references, respects plugin enablement order, and catches blanket permission denials such as `?*` and `*?`. Invalid `bareAliases` values leave bare commands off and produce a warning.
 - The worktree audit checks paginated session results, prioritizes running turns, and follows symlink paths after a subdirectory rename. Missing evidence prompts verification before cleanup.
 - Setup checks that permissions and `tool.use` policies leave a common resource available. It matches local `plugin.use` policies by absolute path and merges Markdown settings by agent ID, including frontmatter `name` overrides.
