@@ -1791,6 +1791,49 @@ test("setup merges Markdown agents the way OpenCode discovers them", async () =>
       { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ntools:\n  edit: false" },
       false,
     ],
+    ["legacy steps", { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\nmaxSteps: 5" }, true],
+    [
+      "legacy one step",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\nmaxSteps: 1" },
+      false,
+    ],
+    [
+      "legacy disable",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\ndisable: true" },
+      false,
+    ],
+    [
+      "legacy permission",
+      { "opencode.json": json(), ".opencode/agents/helper.md": "mode: subagent\npermission:\n  edit: allow" },
+      true,
+    ],
+    [
+      "legacy shell deny",
+      { "opencode.json": json(), ".opencode/agents/helper.md": 'mode: subagent\npermission:\n  bash:\n    "*": deny' },
+      false,
+    ],
+    [
+      "legacy permission after tools",
+      {
+        "opencode.json": json(),
+        ".opencode/agents/helper.md": "mode: subagent\ntools:\n  write: false\npermission:\n  edit: allow",
+      },
+      true,
+    ],
+    [
+      "legacy mode folder",
+      { "opencode.json": json(), ".opencode/mode/helper.md": "mode: subagent\nmaxSteps: 5" },
+      false,
+    ],
+    [
+      "legacy fields in a V2 file",
+      {
+        "opencode.json": json(),
+        ".opencode/agents/helper.md":
+          "mode: subagent\nsystem: Help.\ndisable: true\nmaxSteps: 1\ntools:\n  edit: false",
+      },
+      true,
+    ],
     [
       "mixed fields",
       {
