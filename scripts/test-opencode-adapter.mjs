@@ -2463,9 +2463,13 @@ test("delegated writers receive pstack instructions once with or without a nativ
   const customWriter = "pstack/poteto-agent/bug-fix";
   const system = "Use the native project's conventions.";
   const model = roleModels[defaultWriter];
-  await fixture("writer-instructions", { package: target, options: { roleSeats: [defaultWriter, customWriter] } }, {
-    [customWriter]: { model, system },
-  });
+  await fixture(
+    "writer-instructions",
+    { package: target, options: { roleSeats: [defaultWriter, customWriter] } },
+    {
+      [customWriter]: { model, system },
+    },
+  );
   const { api, session } = await location("writer-instructions");
   const requirements = [
     "Read the `poteto-mode` skill's `SKILL.md` in full before doing any work, including its inline Principles index.",
@@ -2476,12 +2480,15 @@ test("delegated writers receive pstack instructions once with or without a nativ
     await api(`session/${id}/prompt`, { text: `Delegate the writer probe to ${agent}` });
     await api(`experimental/session/${id}/wait`, {});
     const children = await api(`session?parentID=${id}`);
-    assert.deepEqual(children.map((child) => child.agent), [agent]);
+    assert.deepEqual(
+      children.map((child) => child.agent),
+      [agent],
+    );
     await api(`experimental/session/${children[0].id}/wait`, {});
-    const first = requests.find(({ model, messages }) =>
-      model === "vendor/reasoner-fast" && messages.some(({ role, content }) =>
-        role === "user" && content.includes(`Check the fixture for ${agent}.`),
-      ),
+    const first = requests.find(
+      ({ model, messages }) =>
+        model === "vendor/reasoner-fast" &&
+        messages.some(({ role, content }) => role === "user" && content.includes(`Check the fixture for ${agent}.`)),
     );
     assert.ok(first, `No delegated writer request for ${agent}`);
     const text = first.messages.map(({ content }) => content).join("\n");
@@ -2489,6 +2496,82 @@ test("delegated writers receive pstack instructions once with or without a nativ
       assert.equal(text.split(requirement).length - 1, 1, `${agent}: ${requirement}`);
     }
     assert.equal(text.split(system).length - 1, agent === customWriter ? 1 : 0, agent);
+  }
+});
+
+test("Claude Agent receives writer instructions without changing the saved prompt", async () => {
+  const directory = await mkdtemp(join(scratch, "claude-"));
+  const claudePath = join(directory, "claude");
+  await cp(new URL("fixtures/fake-claude.cjs", import.meta.url), claudePath);
+  await chmod(claudePath, 0o755);
+  const defaultWriter = "pstack/poteto-agent";
+  const customWriter = "pstack/poteto-agent/custom";
+  const system = "Use the Claude fixture's native conventions.";
+  const model = { providerID: "claude-agent", id: "haiku" };
+  const requirements = [
+    "Read the `poteto-mode` skill's `SKILL.md` in full before doing any work, including its inline Principles index.",
+    `Read ${fileURLToPath(new URL("docs/harness/opencode.md", pkg))} before applying pstack instructions.`,
+  ];
+  await writeFile(
+    join(directory, "opencode.json"),
+    JSON.stringify({
+      update: "disable",
+      enabled_providers: ["claude-agent"],
+      providers: { "claude-agent": { settings: { baseURL: "http://127.0.0.1:9" } } },
+      plugins: [{ package: target, options: { roleSeats: [customWriter] } }],
+      agents: { [customWriter]: { system } },
+    }),
+  );
+  const { api, stop } = await startOpenCode(directory, { claudePath });
+  try {
+    const parent = await api("session", { location: { directory }, title: "Claude fixture parent" });
+    for (let i = 0; ; i++) {
+      const plugins = await api("plugin");
+      if (plugins.some(({ id, state }) => id === "pstack" && state.status === "active")) break;
+      assert.ok(i < 120, "pstack did not become active");
+      await delay(100);
+    }
+    await api("integration/claude-agent/connect/external", { methodID: "claude-login" });
+    for (let i = 0; ; i++) {
+      if ((await api("model")).some(({ providerID, id }) => providerID === model.providerID && id === model.id)) break;
+      assert.ok(i < 120, "Fake Claude did not publish its model");
+      await delay(100);
+    }
+    for (const agent of [defaultWriter, customWriter]) {
+      const { id } = await api("session", {
+        agent,
+        location: { directory },
+        parentID: parent.id,
+        model,
+        title: "Claude fixture writer",
+      });
+      const text = `Check the Claude fixture for ${agent}.`;
+      await api(`session/${id}/prompt`, { text });
+      await api(`experimental/session/${id}/wait`, {});
+      const wire = await readFile(join(directory, "claude-requests.jsonl"), "utf8");
+      const request = wire
+        .trim()
+        .split("\n")
+        .map(JSON.parse)
+        .find(({ content }) => content.some((part) => part.text === text));
+      assert.ok(request, `${agent} did not send a prompt to Claude`);
+      const prompt = [
+        ...request.args,
+        JSON.stringify(request.initialize),
+        ...request.content.map((part) => part.text),
+      ].join("\n");
+      for (const requirement of requirements) {
+        assert.equal(prompt.split(requirement).length - 1, 1, `${agent}: ${requirement}`);
+        assert.ok(prompt.indexOf(requirement) < prompt.indexOf(text), agent);
+      }
+      assert.equal(prompt.split(system).length - 1, agent === customWriter ? 1 : 0, agent);
+      const context = JSON.stringify(await api(`session/${id}/context`));
+      assert.ok(context.includes(text), agent);
+      assert.ok(context.includes("Fixture response"), agent);
+      for (const requirement of requirements) assert.ok(!context.includes(requirement), agent);
+    }
+  } finally {
+    await stop("SIGKILL");
   }
 });
 

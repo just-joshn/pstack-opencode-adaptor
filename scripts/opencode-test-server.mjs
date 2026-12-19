@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-export async function startOpenCode(root, { cwd = root, dataHome, timeout = 10_000 } = {}) {
+export async function startOpenCode(root, { cwd = root, dataHome, claudePath, timeout = 10_000 } = {}) {
   const password = randomUUID();
   const child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
     cwd,
@@ -18,6 +18,7 @@ export async function startOpenCode(root, { cwd = root, dataHome, timeout = 10_0
       XDG_STATE_HOME: join(root, "state"),
       GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
       GIT_CONFIG_NOSYSTEM: "1",
+      OPENCODE_CLAUDE_PATH: claudePath,
       OPENCODE_DISABLE_FREE_MODELS: "1",
       OPENCODE_PASSWORD: password,
     },
