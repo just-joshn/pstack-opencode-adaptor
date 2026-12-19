@@ -298,6 +298,8 @@ test("a path mention counts for the checkout it names, not a sibling sharing its
     ['(see ${beta}), then "${beta}"', ["beta"]],
     ["(it is ${beta}.) Thanks", ["beta"]],
     ['"${beta}."', ["beta"]],
+    ["${beta}...", ["beta"]],
+    ["${beta}... then stop", ["beta"]],
     ["${beta}+ui/src/foo.ts", ["beta+ui"]],
     ["${beta}+ui.", ["beta+ui"]],
   ]) {
@@ -308,6 +310,33 @@ test("a path mention counts for the checkout it names, not a sibling sharing its
     assert.deepEqual(
       Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE.slice(fx.dir.length + 1), r.BUCKET])),
       { beta: "safe", "beta+ui": "safe", ...Object.fromEntries(named.map((n) => [n, "verify-recent-chat"])) },
+      mention,
+    );
+  }
+});
+
+test("a sibling whose name extends the worktree's keeps its own mentions, whatever characters it adds", () => {
+  for (const [mention, named] of [
+    ['"${beta} copy/README.md"', ["beta copy"]],
+    ["${beta} copy/README.md", ["beta copy"]],
+    ["${beta}@2/README.md", ["beta@2"]],
+    ["${beta}é/README.md", ["betaé"]],
+    ["${beta} (old)/notes.txt", []],
+    ["${beta} copying takes a while", ["beta"]],
+    ["${beta} copy/README.md and ${beta}/README.md", ["beta", "beta copy"]],
+  ]) {
+    const fx = fixture("beta");
+    const names = ["beta copy", "beta@2", "betaé"];
+    for (const name of names) git(fx.repo, "worktree", "add", "-q", "--detach", join(fx.dir, name), "main");
+    mkdirSync(`${fx.wt} (old)`);
+    const text = { type: "user", payload: { text: `Please review ${mention.replaceAll("${beta}", fx.wt)}` } };
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { inbox: [text] } });
+    assert.deepEqual(
+      Object.fromEntries(auditRows(fx).map((r) => [r.WORKTREE.slice(fx.dir.length + 1), r.BUCKET])),
+      {
+        ...Object.fromEntries(["beta", ...names].map((n) => [n, "safe"])),
+        ...Object.fromEntries(named.map((n) => [n, "verify-recent-chat"])),
+      },
       mention,
     );
   }
@@ -349,6 +378,19 @@ test("a file URL that reaches the worktree through a symlink alias marks it rece
       stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { [key]: [entry(uri)] } });
       assert.equal(audit(fx).BUCKET, "verify-recent-chat", `${key} ${uri}`);
     }
+  }
+});
+
+test("a file URL through a symlink alias still counts inside backticks, brackets or before punctuation", () => {
+  for (const [open, close] of ["``", "<>", "()", "''", ["", "..."], ["[notes](", ")"]]) {
+    const fx = fixture();
+    const alias = join(fx.dir, "alias");
+    symlinkSync(fx.wt, alias);
+    const text = `See ${open}${pathToFileURL(alias).href}${close} first`;
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+      ses_main: { inbox: [{ type: "user", payload: { text } }] },
+    });
+    assert.equal(audit(fx).BUCKET, "verify-recent-chat", text);
   }
 });
 
