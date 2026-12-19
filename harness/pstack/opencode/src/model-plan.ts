@@ -34,12 +34,12 @@ function mergedSettingsObject(modelValue: unknown, variantValue: unknown) {
   return override && { ...record(modelValue), ...override }
 }
 
-function variantRank(model: Model, variant: Model["variants"][number], mappedEffort?: Effort) {
+function effortRank(model: Model, variant?: Model["variants"][number], efforts?: Seat["efforts"]) {
   const openai = openaiPackages.has(model.package ?? "")
   const anthropic =
     model.package === "@opencode/ai/providers/anthropic" ||
     model.package === "@opencode/ai/providers/anthropic-compatible"
-  const body = { ...model.body, ...variant.body }
+  const body = { ...model.body, ...variant?.body }
   for (const field of Object.keys(body)) {
     if (openai && (field === "metadata" || field === "store")) continue
     if (anthropic && field === "metadata") continue
@@ -48,9 +48,9 @@ function variantRank(model: Model, variant: Model["variants"][number], mappedEff
   }
   if (Object.hasOwn(body, "reasoning_effort")) return rank(body.reasoning_effort)
 
-  const settings = { ...model.settings, ...variant.settings }
+  const settings = { ...model.settings, ...variant?.settings }
   const nested = (field: string) =>
-    mergedSettingsObject(model.settings?.[field], variant.settings?.[field])
+    mergedSettingsObject(model.settings?.[field], variant?.settings?.[field])
   let effort: unknown
   if (openai) {
     effort = settings.reasoningEffort
@@ -62,7 +62,8 @@ function variantRank(model: Model, variant: Model["variants"][number], mappedEff
     effort = nested("thinkingConfig")?.thinkingLevel
   }
   const known = rank(effort)
-  return known >= 0 ? known : rank(mappedEffort)
+  if (known >= 0) return known
+  return variant && efforts && Object.hasOwn(efforts, variant.id) ? rank(efforts[variant.id]) : -1
 }
 
 function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
@@ -76,20 +77,22 @@ function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
     (entry) => entry.enabled && entry.providerID === providerID && entry.id === id,
   )
   if (!model) return { model: ref, issue: "The model is unavailable at this location." }
-  if (selectedVariant && !model.variants.some(({ id }) => id === selectedVariant)) {
+  const variant = model.variants.find(({ id }) => id === selectedVariant)
+  if (selectedVariant && !variant) {
     return { model: ref, issue: "The variant is unavailable for this model." }
   }
-  if (!target) return { model: ref }
+  if (!target) {
+    if (effortRank(model, variant, efforts) > rank("xhigh")) {
+      return { model: ref, issue: "Choose an effort at or below xhigh." }
+    }
+    return { model: ref }
+  }
 
   const ranked = model.variants
     .filter(({ id }) => id !== "default")
     .map((variant) => ({
       id: variant.id,
-      effort: variantRank(
-        model,
-        variant,
-        efforts && Object.hasOwn(efforts, variant.id) ? efforts[variant.id] : undefined,
-      ),
+      effort: effortRank(model, variant, efforts),
     }))
   if (selectedVariant && ranked.find(({ id }) => id === selectedVariant)?.effort === -1) {
     return {
