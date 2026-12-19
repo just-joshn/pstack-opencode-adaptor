@@ -34,7 +34,9 @@ To inspect the plugin status directly, run `opencode api plugin.list --param "lo
 
 **Before trusting a reviewer from an older setup, rerun `/pstack:setup-pstack`.** A native `agents["pstack/readonly/..."]` entry with just a model can still write when the plugin is disabled or fails to load. Updating the plugin alone cannot remove those independent agents. Check global and project configuration, including native agent files.
 
-Setup now stores reviewers in the plugin's `options.readonlyAgents`. Without pstack those seats disappear. To migrate just the reviewer entries in a config that declares the plugin, run this from the repository with the exact installed package string and actual config filename:
+Setup stores reviewers in the plugin's `options.readonlyAgents`. Without pstack those seats disappear. If a reviewer is still under the V1 `agent` or `mode` map, [convert its fields to V2 `agents`](https://opencode.ai/docs/migrate-v1/#agents-and-modes) first. Setup refuses those legacy entries because moving them unchanged could discard restrictions.
+
+To migrate just the V2 reviewer entries in a config that declares the plugin, run this from the repository with the exact installed package string and actual config filename:
 
 ```sh
 node harness/pstack/opencode/src/setup.mjs "$(opencode debug paths config)/opencode.jsonc" \

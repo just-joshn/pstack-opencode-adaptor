@@ -5,21 +5,22 @@
 ### Added
 
 - Run `node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"` to check plugin activation and find independent reviewers in OpenCode config and Markdown agent files.
-- Rerun `/pstack:setup-pstack` to migrate native read-only reviewers to `options.readonlyAgents`. The [upgrade guide](README.md#upgrade-or-disable-safely) explains how to use `--repair` without changing role choices. Rename or move conflicting Markdown agents separately before disabling pstack.
+- Rerun `/pstack:setup-pstack` to migrate native read-only reviewers to `options.readonlyAgents`. The [upgrade guide](README.md#upgrade-or-disable-safely) explains how to use `--repair` without changing role choices. First convert V1 reviewers in `agent` or `mode` to V2 `agents` and rename or move conflicting Markdown agents.
 
 ### Changed
 
-- Setup checks the supplied config for primary-only agents, one-step limits and blanket permission denials. Arena runners need edit access, and Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` for Arena cross-judges.
+- Setup checks the supplied config and local Markdown agents for primary-only agents, one-step limits and blanket permission denials. Code workers and Arena runners need edit access. Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` with read access to the candidates for Arena cross-judges.
 - `/pstack:sharpen` keeps the upstream four steps, checks project context before rewriting a request and leaves unconfirmed requirements open.
 - The cleanup playbook removes a `wip:N` or `untracked:N` worktree with `--force` only after you approve it and the reviewed file list is unchanged.
 
 ### Fixed
 
-- Read-only workers receive their instructions before the task on first and resumed requests, including when they have a custom prompt.
+- Read-only workers receive their instructions before the task on first and resumed requests, including when they have a custom prompt. A missing or blank `worker.md` stops plugin activation.
 - Setup preserves `{env:...}` and `{file:...}` references, respects plugin enablement order, and catches blanket permission denials such as `?*` and `*?`. Invalid `bareAliases` values leave bare commands off and produce a warning.
 - The worktree audit checks paginated session results, prioritizes running turns, and follows symlink paths after a subdirectory rename. Missing evidence prompts verification before cleanup.
-- Setup follows last-match order for permission rules, refuses `tool.use` policies that block a role's tools and `plugin.use` policies that keep pstack from loading, and refuses a reviewer ID written as a substitution. It accepts an unset `{env:...}` value, reads a custom agent's `mode` from its Markdown file, writes through a symlinked config and keeps the file mode.
-- The worktree audit also matches busy and recent sessions that run elsewhere and name a path inside a worktree, such as a session that moved out of it.
+- Setup checks that permissions and `tool.use` policies leave a common resource available. It matches local `plugin.use` policies by absolute path and merges Markdown settings by agent ID, including frontmatter `name` overrides.
+- Setup refuses a reviewer ID written as a substitution. It accepts an unset `{env:...}` value, writes through a symlinked config and keeps the file mode.
+- The worktree audit checks messages and queued prompts for paths in other checkouts, including siblings in the same audit.
 - Statechart reports errors thrown by custom views on Node 26.
 
 ## [4.1.0] - 2026-12-17
