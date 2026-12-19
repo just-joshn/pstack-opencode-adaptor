@@ -414,6 +414,30 @@ test("repair validates env substitutions like OpenCode but keeps the raw placeho
   assert.equal(await readFile(file, "utf8"), text);
 });
 
+test("a reviewer moved with an unset env model keeps pstack active and behaves as it did natively", async () => {
+  const old = "pstack/readonly/old";
+  const plugin = { package: target, options: { roleSeats: [old] } };
+  const reviewer = { [old]: { model: "{env:PSTACK_PROBE_UNSET}", system: customSystem } };
+  const profile = async (name) => {
+    const { api, session } = await location(name);
+    const { model, system, description, mode } = (await api("agent")).find(({ id }) => id === old);
+    const { id } = await session(old, { model: { providerID: "fixture", id: "reader" } });
+    const { effect } = await api(`session/${id}/permission`, { action: "edit", resources: ["x"] });
+    return { model, system, description, mode, edit: effect };
+  };
+  await fixture("unset-native", plugin, reviewer);
+  const native = await profile("unset-native");
+  assert.equal(native.model, undefined);
+  for (const [name, input, action] of [
+    ["unset-repair", {}, "--repair"],
+    ["unset-apply", plan, "--apply"],
+  ]) {
+    await fixture(name, plugin, reviewer);
+    setup(join(scratch, name, "opencode.json"), input, action, { PSTACK_PROBE_UNSET: undefined });
+    assert.deepEqual(await profile(name), native, action);
+  }
+});
+
 test("setup resolves file substitutions like OpenCode but keeps the raw placeholders", async () => {
   const dir = join(scratch, "file variables");
   const home = join(scratch, "file home");
