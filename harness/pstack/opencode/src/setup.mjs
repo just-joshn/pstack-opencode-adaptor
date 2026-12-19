@@ -57,11 +57,17 @@ function contents(path, base) {
 }
 
 function expanded(data, base, keepEmpty = false) {
+  const envs = (text) => text.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
+  const files = (text) => text.replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
   return JSON.parse(JSON.stringify(data), function (_, value) {
+    if (value?.constructor === Object)
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [files(envs(key)), item]),
+      )
     if (typeof value !== "string") return value
-    const env = value.replace(/\{env:([^}]+)\}/g, (_, name) => process.env[name] ?? "")
+    const env = envs(value)
     if (!keepEmpty && !env && value && !Array.isArray(this)) return undefined
-    return env.replace(/\{file:([^}]+)\}/g, (_, path) => contents(path, base))
+    return files(env)
   })
 }
 
@@ -218,8 +224,7 @@ function localAgents(base, config, checks) {
   const found = new Map()
   const selected = new Set(checks.map(([, id]) => id).filter((id) => !aliases.includes(id)))
   for (const kind of ["agent", "mode"]) {
-    for (const [key, data] of Object.entries(config[kind] ?? {})) {
-      const id = expanded(key, base)
+    for (const [id, data] of Object.entries(config[kind] ?? {})) {
       if (!selected.has(id) || !validLegacyAgent(data)) continue
       const entries = new Map(
         legacyToolEntries(data.tools).map(([tool, effect]) => [
