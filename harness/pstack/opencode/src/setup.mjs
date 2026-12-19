@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto"
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { Config } from "@opencode/schema/config"
@@ -35,11 +43,9 @@ const optionsSchema = Schema.Struct({
 })
 
 function contents(path, base) {
+  const file = path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(base, path)
   try {
-    return readFileSync(
-      path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(base, path),
-      "utf8",
-    ).trim()
+    return statSync(file).isFile() ? readFileSync(file, "utf8").trim() : ""
   } catch {
     return ""
   }
