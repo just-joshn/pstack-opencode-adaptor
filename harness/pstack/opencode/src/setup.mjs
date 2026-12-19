@@ -104,6 +104,7 @@ function replace(path, before, after) {
 }
 
 const aliases = ["auto", "inherit-parent"]
+const denyAll = { action: "*", resource: "*", effect: "deny" }
 const builtins = {
   build: { mode: "primary" },
   plan: { mode: "primary", permissions: [{ action: "edit", resource: "*", effect: "deny" }] },
@@ -115,8 +116,8 @@ const builtins = {
       { action: "execute", resource: "*", effect: "deny" },
     ],
   },
-  title: { mode: "primary" },
-  summary: { mode: "primary" },
+  title: { mode: "primary", permissions: [denyAll] },
+  summary: { mode: "primary", permissions: [denyAll] },
   compaction: { mode: "primary" },
 }
 const needs = {
@@ -127,7 +128,7 @@ const needs = {
   "judgment and prose": ["read"],
   "arena runners": ["edit"],
   "arena cross-judge pool": ["read"],
-  "swarm workers": ["read"],
+  "swarm workers": ["read", "edit", "shell"],
   "interrogate reviewers": ["edit", "shell"],
 }
 const roles = Object.keys(needs)
@@ -139,15 +140,83 @@ const configFolders = [
   process.env.ProgramData && join(process.env.ProgramData, "opencode"),
 ]
 const validAgent = Schema.is(Schema.toEncoded(ConfigAgent.Info))
+const permissionEffect = Schema.Literals(["allow", "ask", "deny"])
+const validEffect = Schema.is(permissionEffect)
+const positiveSteps = Schema.Int.check(Schema.isGreaterThan(0))
+const validLegacyAgent = Schema.is(
+  Schema.Struct({
+    mode: Schema.optional(Schema.Literals(["primary", "subagent", "all"])),
+    disable: Schema.optional(Schema.Boolean),
+    steps: Schema.optional(positiveSteps),
+    maxSteps: Schema.optional(positiveSteps),
+    tools: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+    permission: Schema.optional(
+      Schema.Union([
+        permissionEffect,
+        Schema.Record(
+          Schema.String,
+          Schema.Union([permissionEffect, Schema.Record(Schema.String, permissionEffect)]),
+        ),
+      ]),
+    ),
+  }),
+)
 
-function localAgents(base, native, checks) {
+function legacyToolEntries(tools) {
+  return Object.entries(tools ?? {}).flatMap(([tool, enabled]) =>
+    typeof enabled === "boolean" ? [[tool, enabled ? "allow" : "deny"]] : [],
+  )
+}
+
+function legacyPermissionEntries(permission) {
+  return typeof permission === "string" ? [["*", permission]] : Object.entries(permission ?? {})
+}
+
+function legacyRules(entries) {
+  const actionNames = new Map([
+    ["write", "edit"],
+    ["patch", "edit"],
+    ["apply_patch", "edit"],
+    ["bash", "shell"],
+    ["task", "subagent"],
+  ])
+  return Array.from(entries).flatMap(([name, rule]) => {
+    const action = actionNames.get(name) ?? name
+    const resources = typeof rule === "string" ? [["*", rule]] : Object.entries(rule ?? {})
+    return resources.flatMap(([resource, effect]) =>
+      validEffect(effect) ? [{ action, resource, effect }] : [],
+    )
+  })
+}
+
+function localAgents(base, config, checks) {
   const folder = resolve(base)
   const root =
     basename(folder) === ".opencode" || configFolders.includes(folder)
       ? folder
       : join(folder, ".opencode")
-  const found = new Map(Object.entries(native ?? {}))
+  const found = new Map()
   const selected = new Set(checks.map(([, id]) => id).filter((id) => !aliases.includes(id)))
+  for (const kind of ["agent", "mode"]) {
+    for (const [key, data] of Object.entries(config[kind] ?? {})) {
+      const id = expanded(key, base)
+      if (!selected.has(id) || !validLegacyAgent(data)) continue
+      const entries = new Map(
+        legacyToolEntries(data.tools).map(([tool, effect]) => [
+          tool === "write" || tool === "patch" ? "edit" : tool,
+          effect,
+        ]),
+      )
+      for (const [tool, rule] of legacyPermissionEntries(data.permission)) entries.set(tool, rule)
+      found.set(id, {
+        mode: kind === "mode" ? "primary" : data.mode,
+        disabled: data.disable,
+        steps: data.steps ?? data.maxSteps,
+        permissions: legacyRules(entries),
+      })
+    }
+  }
+  for (const [id, data] of Object.entries(config.agents ?? {})) found.set(id, data)
   for (const { path, folder: kind } of agentFiles(root)) {
     if (!path.endsWith(".md")) continue
     let data
@@ -212,7 +281,11 @@ function checkPlugin(policies, target, base) {
 }
 
 function checkRole(role, id, agent, effective) {
-  const permissions = effective.permissions ?? []
+  const permissions = [
+    ...legacyRules(legacyToolEntries(effective.tools)),
+    ...legacyRules(legacyPermissionEntries(effective.permission)),
+    ...(effective.permissions ?? []),
+  ]
   const fail = (fix) => {
     throw new Error(`${id} cannot serve ${role}. ${fix}`)
   }
@@ -344,7 +417,7 @@ function setup() {
     throw new Error("Invalid reviewer settings")
   set(["plugins", index], { package: target, options: updated })
   const { effective: planned } = config(text, base)
-  const local = localAgents(base, planned.agents, checks)
+  const local = localAgents(base, planned, checks)
   for (const [role, id] of checks) {
     const agent = isReviewer(id) ? planned.plugins[index].options.readonlyAgents[id] : local.get(id)
     checkRole(role, id, aliases.includes(id) ? undefined : agent, planned)
