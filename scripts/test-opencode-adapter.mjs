@@ -1002,6 +1002,15 @@ test("setup keeps JSONC comments on the pstack options it leaves unchanged", asy
   const saved = await readFile(file, "utf8");
   assert.ok(saved.includes("/* bare entry */"));
   assert.deepEqual(parse(saved).plugins[0].options.roleSeats, [runner, reader]);
+
+  await writeFile(
+    file,
+    `{"plugins":[{"package":${JSON.stringify(target)},"options":{\n"bareAliases":false /* keep bare names */\n}}]}\n`,
+  );
+  setup(file, plan, "--apply");
+  const trailing = await readFile(file, "utf8");
+  assert.match(trailing, /"bareAliases": ?false \/\* keep bare names \*\//);
+  assert.deepEqual(parse(trailing).plugins[0].options.roleSeats, [runner, reader]);
 });
 
 test("setup reads a custom agent's mode from its Markdown file", async () => {
