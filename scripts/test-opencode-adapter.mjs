@@ -740,6 +740,87 @@ test("setup refuses a one-step agent that cannot call tools", async () => {
   ]);
 });
 
+test("a reviewer moved onto the plugin keeps its ~ and $HOME path rules", async () => {
+  const old = "pstack/readonly/old";
+  const plugin = { package: target, options: { roleSeats: [old] } };
+  const reviewer = {
+    [old]: {
+      mode: "subagent",
+      permissions: [
+        { action: "read", resource: "~/private/*", effect: "deny" },
+        { action: "external_directory", resource: "$HOME/vault/*", effect: "deny" },
+      ],
+    },
+  };
+  const effects = async (name) => {
+    const { api, session } = await location(name);
+    const { id } = await session(old);
+    const result = {};
+    for (const [action, path] of [
+      ["read", "private/a.txt"],
+      ["read", "public/a.txt"],
+      ["external_directory", "vault/*"],
+      ["external_directory", "open/*"],
+    ]) {
+      const resources = [join(scratch, path)];
+      result[`${action} ${path}`] = (await api(`session/${id}/permission`, { action, resources })).effect;
+    }
+    return result;
+  };
+  await fixture("home-native", plugin, reviewer);
+  const native = await effects("home-native");
+  assert.deepEqual(native, {
+    "read private/a.txt": "deny",
+    "read public/a.txt": "allow",
+    "external_directory vault/*": "deny",
+    "external_directory open/*": "allow",
+  });
+  await fixture("home-moved", plugin, reviewer);
+  setup(join(scratch, "home-moved", "opencode.json"), {}, "--repair");
+  assert.deepEqual(await effects("home-moved"), native);
+});
+
+test("setup refuses reviewer settings OpenCode cannot decode instead of moving them", async () => {
+  const file = join(scratch, "invalid-reviewer.json");
+  const deny = [{ action: "read", resource: "*.pem", effect: "deny" }];
+  for (const settings of [
+    { model: "fixture/reader", prompt: "Review as a librarian." },
+    { model: "fixture/reader", permissions: deny, permission: { read: { "*.pem": "deny" } } },
+  ]) {
+    const text = JSON.stringify({ plugins: [target], agents: { [reader]: settings } });
+    for (const [input, action] of [
+      [{}, "--repair"],
+      [plan, "--apply"],
+    ]) {
+      await writeFile(file, text);
+      assert.throws(
+        () => setup(file, input, action),
+        ({ stderr }) => stderr.includes("Invalid reviewer settings"),
+        JSON.stringify({ settings, action }),
+      );
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+});
+
+test("setup refuses a writer seat whose only model is an unset env placeholder", async () => {
+  const name = "unset-writer";
+  const unset = { [runner]: { model: "{env:PSTACK_PROBE_UNSET}" } };
+  await fixture(name, { package: target, options: { roleSeats: [runner] } }, unset);
+  const { api } = await location(name);
+  assert.equal((await api("agent")).find(({ id }) => id === runner).model, undefined);
+  const file = join(scratch, "unset-writer.json");
+  const text = JSON.stringify({ plugins: [target], agents: unset });
+  await writeFile(file, text);
+  const input = withRoles({}, { [reader]: "fixture/reader" });
+  assert.throws(
+    () => setup(file, input, "--apply", { PSTACK_PROBE_UNSET: undefined }),
+    ({ stderr }) => stderr.includes(`No enabled model for ${runner}`),
+  );
+  assert.equal(await readFile(file, "utf8"), text);
+  setup(file, input, "--apply", { PSTACK_PROBE_UNSET: "fixture/reader" });
+});
+
 test("setup checks an agent whose ID comes from a substituted key, with the last key winning", async () => {
   const dir = join(scratch, "substituted agents");
   await mkdir(dir);
