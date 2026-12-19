@@ -24,6 +24,7 @@ const OUT = join(ROOT, "harness", "pstack");
 const TREE = "opencode";
 // Point skills and docs at the OpenCode adapter instead of claude-code.md.
 const ADAPTER = "docs/harness/opencode.md";
+const OVERNIGHT_WAKES = `${ADAPTER}#overnight-wakes`;
 const GUIDE = "docs/guide";
 // OpenCode V2 loads plugins through package.json exports rather than plugin.json manifests.
 const MANIFESTS = [];
@@ -132,6 +133,93 @@ const INSTALL_REPLACEMENTS = [
 // Top-level await keeps Node 26 from printing a source frame for a caught view error.
 const STATECHART_WORKER = "skills/statechart/scripts/worker.ts";
 const SOURCE_REPLACEMENTS = [
+  {
+    path: "skills/poteto-mode/playbooks/autonomous-run.md",
+    count: 1,
+    find: "Pick the wake mechanism using Cursor's `/loop` command (a built-in, not a pstack skill). An event to watch (CI, a merge, a ref advancing) gets a watcher subagent that wakes you on the event, with a long time-based heartbeat as fallback. No event gets a fixed-interval heartbeat sized to when the result is worth re-checking.",
+    replace: `Set up [native OpenCode wakes](../../../${OVERNIGHT_WAKES}). Watch CI, a merge, or a ref if there is a signal to watch, and keep a longer heartbeat as fallback. Without an event, use a fixed heartbeat sized to when the result is worth rechecking.`,
+  },
+  {
+    path: "skills/poteto-mode/playbooks/autonomous-run.md",
+    count: 1,
+    find: "never relax the predicate to declare victory.",
+    replace: `never relax the predicate to declare victory. Follow [overnight wake cleanup](../../../${OVERNIGHT_WAKES}) before the final reply.`,
+  },
+  {
+    path: "skills/poteto-mode/playbooks/autopilot-full.md",
+    count: 1,
+    find: "arm `/loop 1h` to audit until no delegated work is left, because long runs drift and agents stall silently.",
+    replace: `arm a [native hourly heartbeat](../../../${OVERNIGHT_WAKES}) to audit until no delegated work is left, because long runs drift and agents stall silently. Stop the heartbeat when the audit ends or the operator calls a hold.`,
+  },
+  {
+    path: "skills/poteto-mode/playbooks/pause-safely.md",
+    count: 1,
+    find: "Start nothing new, and cancel any nested subagents.",
+    replace: `Start nothing new, and cancel any nested subagents. If the run has [OpenCode wakes](../../../${OVERNIGHT_WAKES}), pause them and record their IDs in the resume note.`,
+  },
+  {
+    path: "docs/guide/07-overnight.md",
+    count: 1,
+    find: "an isolated worktree or cloud agent",
+    replace: "an isolated worktree",
+  },
+  {
+    path: "docs/guide/07-overnight.md",
+    count: 1,
+    find: "/loop until done. if you're truly stuck after a few hours, stop and write up why.",
+    replace:
+      "use OpenCode automation to wake this session until done. if you're truly stuck after a few hours, stop and write up why.",
+  },
+  {
+    path: "docs/guide/07-overnight.md",
+    count: 1,
+    find: "`/loop` is Cursor's built-in wake mechanism, not a pstack skill. The [Autonomous run playbook](../../skills/poteto-mode/playbooks/autonomous-run.md) uses it to re-check the finish condition on events or a heartbeat.",
+    replace: `The [Autonomous run playbook](../../skills/poteto-mode/playbooks/autonomous-run.md) uses [OpenCode automation](../../${OVERNIGHT_WAKES}) to wake this session on a heartbeat or a watched event. Keep the OpenCode service running. The agent stops the wakes when it verifies the finish condition.`,
+  },
+  {
+    path: "docs/guide/07-overnight.md",
+    count: 1,
+    find: "To stop a run on purpose, tell the agent to pause, or that you're about to go offline or restart Cursor.",
+    replace:
+      "To pause a run on purpose, tell the agent to pause its wakes and checkpoint the work before you stop the OpenCode service.",
+  },
+  {
+    path: "docs/guide/07-overnight.md",
+    count: 1,
+    find: "Point an agent at its [`FOR_AGENTS.md`](../../automations/benny/FOR_AGENTS.md) and name the target repository to set it up.",
+    replace: `Benny is a separate Cursor-only pack, not a set of slash skills. Its [setup instructions](../../automations/benny/FOR_AGENTS.md) require Cursor's reviewed Automations editor handoff and Slack access. For an overnight run in OpenCode, use [native OpenCode wakes](../../${OVERNIGHT_WAKES}) instead.`,
+  },
+  {
+    path: "docs/guide/07-overnight.md",
+    count: 1,
+    find: "Give `/loop` a predicate that can pass or fail.",
+    replace: "Give the run a predicate that can pass or fail.",
+  },
+  {
+    path: "docs/guide/10-recipes-and-pitfalls.md",
+    count: 1,
+    find: '"make it better" gives `/loop` nothing to check.',
+    replace: '"make it better" gives an overnight run nothing to check.',
+  },
+  {
+    path: "skills/poteto-help/SKILL.md",
+    count: 1,
+    find: "`/loop` needs a check that can pass or fail, not a duration.",
+    replace: "OpenCode wakes need a check that can pass or fail, not a duration.",
+  },
+  {
+    path: "skills/poteto-help/references/prompting.md",
+    count: 1,
+    find: "give `/loop` that predicate.",
+    replace: "include that predicate in the OpenCode wake brief.",
+  },
+  {
+    path: "skills/poteto-help/references/recipes.md",
+    count: 1,
+    find: "/loop until done. if you're truly stuck after a few hours, stop and write up why.",
+    replace:
+      "use OpenCode automation to wake this session until done. if you're truly stuck after a few hours, stop and write up why.",
+  },
   {
     path: STATECHART_WORKER,
     count: 1,
