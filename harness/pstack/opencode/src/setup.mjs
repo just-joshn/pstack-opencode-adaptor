@@ -282,10 +282,13 @@ function localAgents(base, config, checks) {
     )
       throw new Error(`${id} cannot serve this role until you migrate ${path} to OpenCode V2.`)
     const previous = found.get(id)
+    // OpenCode joins a file's variant to that file's model unless the model already names one.
+    const { model, variant } = data
+    const joined = typeof variant === "string" && /^[^#]+$/.test(variant) && !model?.includes("#")
     found.set(id, {
       ...previous,
       ...data,
-      ...(data.model && { modelFile: path }),
+      ...(model && { model: joined ? `${model}#${variant}` : model, modelFile: path }),
       mode: kind.startsWith("mode") ? "primary" : (data.mode ?? previous?.mode),
       permissions: [...(previous?.permissions ?? []), ...(data.permissions ?? [])],
     })
