@@ -138,17 +138,18 @@ async function markdownID(root, file) {
   return relative(root, file).replaceAll("\\", "/").split("/").slice(1).join("/").replace(/\.md$/, "");
 }
 
-// OpenCode reads agent files with gray-matter: an optional language after the opening ---,
-// and a block that ends at the next line starting with --- or at the end of the file.
 async function frontmatter(text) {
   const content = text.replace(/^\uFEFF/, "");
   if (!content.startsWith("---") || content[3] === "-") return;
   const rest = content.slice(3);
   const line = rest.search(/\r?\n|$/);
-  if (!["", "yaml", "yml", "json"].includes(rest.slice(0, line).trim().toLowerCase())) throw new Error();
+  const language = rest.slice(0, line).trim().toLowerCase();
   const end = rest.indexOf("\n---");
+  const header = rest.slice(line, end === -1 ? undefined : end);
+  if (language === "json") return JSON.parse(header);
+  if (!["", "yaml", "yml"].includes(language)) throw new Error();
   const yaml = await import("yaml");
-  return yaml.parse(rest.slice(line, end === -1 ? undefined : end));
+  return yaml.parse(header, { merge: true });
 }
 
 function source(p) {
