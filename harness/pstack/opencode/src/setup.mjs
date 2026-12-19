@@ -32,7 +32,14 @@ import {
 import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
 import { allowsExternalFile, allowsNonemptyResource, wildcard } from "./permissions.mjs"
-import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
+import {
+  decodeReviewers,
+  expandHome,
+  isReserved,
+  isReviewer,
+  readonlyAgent,
+  seatID,
+} from "./seats.mjs"
 
 const budgets = { small: "medium", medium: "high", large: "xhigh" }
 const planSchema = Schema.Struct({
@@ -302,7 +309,7 @@ function mode(id, agent) {
   if (isReviewer(id)) return "subagent"
   if (agent?.mode) return agent.mode
   if (Object.hasOwn(builtins, id)) return builtins[id].mode
-  return agent && !id.startsWith("pstack/") ? "primary" : "subagent"
+  return agent && !seatID.test(id) ? "primary" : "subagent"
 }
 
 function statements(effective, action) {
@@ -466,7 +473,7 @@ function setup() {
           throw invalid("has a line break or other control character.")
         if (/^\s|\s$/.test(id)) throw invalid("starts or ends with white space.")
         checks.push([role, id])
-        if (!id.startsWith("pstack/")) continue
+        if (!isReserved(id)) continue
         if (!seatID.test(id)) throw invalid("is not a named pstack seat.")
         selected.add(id)
         registered.add(id)

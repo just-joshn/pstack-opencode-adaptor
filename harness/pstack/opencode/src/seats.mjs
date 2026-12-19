@@ -6,6 +6,12 @@ export const readonlyAgent = "pstack/readonly"
 export const seatID =
   /^(pstack\/(?:poteto-agent|comment-sicko|readonly))\/([a-z0-9]+(?:-[a-z0-9]+)*)$/
 export const isReviewer = (id) => id === readonlyAgent || id.startsWith(`${readonlyAgent}/`)
+// pstack registers its profiles and bootstrap, and reserves every ID under a profile for seats.
+export const isReserved = (id) =>
+  id === "pstack/bootstrap" ||
+  ["pstack/poteto-agent", "pstack/comment-sicko", readonlyAgent].some(
+    (profile) => id === profile || id.startsWith(`${profile}/`),
+  )
 
 const decodeRecord = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))
 const decodeAgent = Schema.decodeUnknownOption(ConfigAgent.Info, { onExcessProperty: "error" })
