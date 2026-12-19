@@ -22,6 +22,7 @@ import { Schema } from "effect"
 import { applyEdits, modify, parseTree, getNodeValue } from "jsonc-parser"
 import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
+import { allowsNonemptyResource, wildcard } from "./permissions.mjs"
 import { isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const budgets = { small: "medium", medium: "high", large: "xhigh" }
@@ -131,15 +132,6 @@ const needs = {
 }
 const roles = Object.keys(needs)
 
-const wildcard = (pattern, value) =>
-  new RegExp(
-    `^${pattern
-      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-      .replace(/\*+/g, ".*")
-      .replaceAll("?", ".")}$`,
-    process.platform === "win32" ? "i" : "",
-  ).test(value)
-
 const configFolders = [
   join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode"),
   "/etc/opencode",
@@ -195,51 +187,19 @@ function mode(id, agent) {
   return agent && !id.startsWith("pstack/") ? "primary" : "subagent"
 }
 
-const blanket = (resource) =>
-  resource.includes("*") && ["", "?"].includes(resource.replaceAll("*", ""))
-
-// Rules apply in order and the last match wins. Something stays reachable
-// unless the last blanket rule denies and every later exception is denied again.
-function closed(rules) {
-  let open = []
-  let shut = false
-  for (const { resource, effect } of rules) {
-    if (blanket(resource)) shut = effect === "deny"
-    if (blanket(resource) || !shut) open = []
-    else if (effect !== "deny") open.push(resource)
-    else open = open.filter((exception) => !wildcard(resource, exception))
-  }
-  return shut && !open.length
-}
-
 function statements(effective, action) {
   return [...(effective.experimental?.policies ?? []), ...(effective.policies ?? [])].filter(
     (statement) => statement.action === action,
   )
 }
 
-// A tool.use resource is "<action>:<value>", or a bare wildcard over both.
-function toolPolicies(effective, action) {
-  return statements(effective, "tool.use").flatMap(({ resource, effect }) => {
-    const split = resource.indexOf(":")
-    if (split < 0) return blanket(resource) ? [{ resource, effect }] : []
-    return wildcard(resource.slice(0, split), action)
-      ? [{ resource: resource.slice(split + 1), effect }]
-      : []
-  })
-}
-
 function checkPlugin(policies, target, base) {
   if (!policies.length) return
   const spec = npa(target, base)
   const local = spec.type === "directory" || spec.type === "file"
-  const source = local
-    ? target.startsWith("file://")
-      ? resolve(fileURLToPath(target))
-      : spec.fetchSpec
-    : spec.registry
-      ? (spec.subSpec ?? spec).name
-      : spec.saveSpec
+  let source = spec.saveSpec
+  if (spec.registry) source = (spec.subSpec ?? spec).name
+  if (local) source = target.startsWith("file://") ? resolve(fileURLToPath(target)) : spec.fetchSpec
   if (!source) throw new Error(`Cannot verify plugin.use policy for ${target}`)
   const policy = policies.findLast(({ resource, effect }) => {
     if (effect === "deny")
@@ -271,8 +231,11 @@ function checkRole(role, id, agent, effective) {
     : [...defaults, ...permissions, ...local]
   const denied = (action) =>
     (isReviewer(id) && action !== "read") ||
-    closed(rules.filter((rule) => wildcard(rule.action, action))) ||
-    closed(toolPolicies(effective, action))
+    !allowsNonemptyResource(
+      rules.filter((rule) => wildcard(rule.action, action)),
+      statements(effective, "tool.use"),
+      action,
+    )
   if (needs[role].some(denied)) fail(`Choose an agent allowed to ${needs[role].join(" and ")}.`)
 }
 

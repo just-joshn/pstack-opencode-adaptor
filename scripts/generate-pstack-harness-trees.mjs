@@ -54,6 +54,7 @@ const HAND_WRITTEN = [
   "src/index.ts",
   "src/agent-files.mjs",
   "src/model-plan.ts",
+  "src/permissions.mjs",
   "src/seats.mjs",
   "src/setup.mjs",
   "scripts/check-readiness.mjs",
