@@ -603,18 +603,21 @@ test("setup refuses workers that cannot edit for roles that write code", async (
 
 test("setup refuses writers that OpenCode denies through a V1 map or built-in defaults", async () => {
   const legacy = { mode: "subagent", model: "fixture/reader" };
-  const cases = ["agent", "mode"].flatMap((map) => [
-    [{ plugins: [target], [map]: { helper: { ...legacy, permission: { edit: "deny" } } } }, "helper", false],
-    [{ plugins: [target], [map]: { helper: legacy } }, "helper", false],
-    [{ plugins: [target], [map]: { helper: legacy }, agents: { helper: legacy } }, "helper", false],
+  const helper = withRoles({ "bug-fix": ["helper"] });
+  await assertRoleSetup("legacy-writers", [
+    [{ plugins: [target], agent: { helper: { ...legacy, permission: { edit: "deny" } } } }, helper, false],
+    [{ plugins: [target], agent: { helper: { ...legacy, permission: "deny" } } }, helper, false],
+    [{ plugins: [target], agent: { helper: { ...legacy, tools: { write: false } } } }, helper, false],
+    [{ plugins: [target], agent: { helper: { ...legacy, permission: { patch: { "*": "deny" } } } } }, helper, false],
+    [{ plugins: [target], agent: { helper: { ...legacy, disable: true } } }, helper, false],
+    [{ plugins: [target], agent: { helper: { ...legacy, maxSteps: 1 } } }, helper, false],
+    [{ plugins: [target], agent: { helper: legacy } }, helper, true],
+    [{ plugins: [target], mode: { helper: legacy } }, helper, false],
     [
-      { plugins: [target], [map]: { other: { permission: { edit: "deny" } } }, agents: { helper: legacy } },
-      "helper",
+      { plugins: [target], agent: { helper: { ...legacy, permission: "deny" } }, agents: { helper: legacy } },
+      helper,
       true,
     ],
-  ]);
-  await assertRoleSetup("legacy-writers", [
-    ...cases.map(([original, id, accepted]) => [original, withRoles({ "bug-fix": [id] }), accepted]),
     [{ plugins: [target], agents: { title: { mode: "subagent" } } }, withRoles({ "bug-fix": ["title"] }), false],
     [{ plugins: [target], agents: { summary: { mode: "subagent" } } }, withRoles({ "bug-fix": ["summary"] }), false],
     [
@@ -644,6 +647,12 @@ test("setup requires Swarm workers to edit and run verification commands", async
     [shellOnlyFor("allow"), swarm(runner), false],
     [shellOnlyFor("allow"), swarm("auto"), false],
     [shellOnlyFor("allow"), swarm(interrogator), true],
+    [{ plugins: [target], permission: { bash: "deny" } }, withRoles({ "swarm workers": ["auto"] }), false],
+    [
+      { plugins: [target], agents: { [runner]: { permissions: [{ action: "read", resource: "*", effect: "deny" }] } } },
+      withRoles({ "swarm workers": [runner] }),
+      false,
+    ],
     [{ plugins: [target] }, withRoles({ "swarm workers": [runner, "general", "auto", "inherit-parent"] }), true],
   ]);
 });
