@@ -4,7 +4,7 @@ This repository packages [Lauren Tan's pstack](https://github.com/cursor/plugins
 
 ## Install
 
-Requires OpenCode 2.5.1 or compatible V2 release.
+Requires the latest OpenCode V2 release.
 
 ```sh
 opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'
@@ -14,7 +14,7 @@ A `#main` entry checks for updates on startup and every 24 hours, installs newer
 
 ### Check that pstack is ready
 
-The first request for a directory starts plugin activation. On OpenCode 2.5.1 and 2.6.4, `opencode plugin list` can print `No plugins found` and `opencode plugin check` can print `No package plugins found` immediately after installation or restart. [OpenCode tracks this behavior upstream](https://github.com/anomalyco/opencode/issues/54654).
+The first request for a directory starts plugin activation. Before that request, `opencode plugin list` can print `No plugins found` and `opencode plugin check` can print `No package plugins found` immediately after installation or restart. [OpenCode tracks this behavior upstream](https://github.com/anomalyco/opencode/issues/54654).
 
 Run the readiness check in the directory you plan to use:
 
