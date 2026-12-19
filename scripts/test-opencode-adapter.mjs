@@ -1051,6 +1051,51 @@ test("repair refuses a legacy reviewer whose ID comes from a substitution", asyn
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, { "{env:PSTACK_PROBE_ID}": agent });
 });
 
+test("setup refuses a substituted top-level key that names a field it reads or edits", async () => {
+  const dir = join(scratch, "substituted fields");
+  await mkdir(dir);
+  const file = join(dir, "opencode.json");
+  const agent = { mode: "subagent", model: "fixture/reader" };
+  for (const [name, value] of Object.entries({
+    agents: { [reader]: agent },
+    agent: { other: agent },
+    mode: { focus: { prompt: "Focus." } },
+    instructions: ["A.md"],
+    plugins: [target],
+  })) {
+    await writeFile(join(dir, "field"), `${name}\n`);
+    for (const [key, env] of [
+      ["{file:field}", {}],
+      ["{env:PSTACK_PROBE_FIELD}", { PSTACK_PROBE_FIELD: name }],
+    ]) {
+      const text = JSON.stringify({ plugins: [target], [key]: value });
+      for (const [input, action] of [
+        [plan, "--preview"],
+        [plan, "--apply"],
+        [{}, "--repair"],
+      ]) {
+        await writeFile(file, text);
+        assert.throws(
+          () => setup(file, input, action, env),
+          ({ stderr }) => stderr.includes(key) && stderr.includes(`"${name}"`) && /literal/.test(stderr),
+          JSON.stringify({ name, key, action }),
+        );
+        assert.equal(await readFile(file, "utf8"), text);
+      }
+    }
+  }
+  await writeFile(join(dir, "field"), "permissions\n");
+  for (const [input, action] of [
+    [plan, "--preview"],
+    [{}, "--repair"],
+    [plan, "--apply"],
+  ]) {
+    await writeFile(file, JSON.stringify({ plugins: [target], "{file:field}": [] }));
+    setup(file, input, action);
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8"))["{file:field}"], []);
+  }
+});
+
 test("setup refuses a reviewer in the legacy agent or mode map and keeps other legacy entries", async () => {
   const dir = join(scratch, "legacy maps");
   await mkdir(dir);
