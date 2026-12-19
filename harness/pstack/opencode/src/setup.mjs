@@ -355,7 +355,8 @@ function setup() {
   const file = linked ? realpathSync(path) : path
   const before = read(file)
   if (!before) throw new Error("Install pstack before configuring seats.")
-  const { raw: current, effective } = config(before, base)
+  const bom = before.startsWith("\uFEFF") ? "\uFEFF" : ""
+  const { raw: current, effective } = config(before.slice(bom.length), base)
   const plugins = current.plugins ?? []
   Schema.decodeUnknownSync(ConfigPlugin.Plugins, strict)(plugins)
   const matches = plugins.flatMap((p, i) =>
@@ -385,7 +386,7 @@ function setup() {
     }
   }
   const native = current.agents ?? {}
-  let text = before
+  let text = before.slice(bom.length)
   const formattingOptions = { insertSpaces: true, tabSize: 2 }
   const set = (path, value, getInsertionIndex) => {
     text = applyEdits(text, modify(text, path, value, { formattingOptions, getInsertionIndex }))
@@ -499,11 +500,11 @@ function setup() {
   }
   const previous = mapping ? read(rule) : undefined
   if (mapping) mkdirSync(dirname(rule), { recursive: true })
-  replace(file, before, text)
+  replace(file, before, bom + text)
   try {
     if (mapping) replace(rule, previous, mapping)
   } catch (error) {
-    replace(file, text, before)
+    replace(file, bom + text, before)
     throw error
   }
 }
