@@ -131,7 +131,7 @@ for wt in "${wts[@]:1}"; do
 	elif [[ $recent = unknown ]]; then bucket=verify-unknown-chat
 	elif [[ $recent = yes ]]; then bucket=verify-recent-chat
 	elif [[ $dirty != clean ]]; then bucket=review-untracked
-	elif [[ $merged = YES || $pr = */merged ]]; then bucket=safe
+	elif [[ $merged = YES || $pr != - ]]; then bucket=safe
 	else bucket=review; fi
 
 	printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
