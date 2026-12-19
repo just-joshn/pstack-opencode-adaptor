@@ -1628,6 +1628,22 @@ test("setup merges Markdown agents the way OpenCode discovers them", async () =>
     ["undiscovered root folder", { "opencode.json": model, "agents/helper.md": "mode: subagent" }, false],
     ["undiscovered case", { "opencode.json": model, ".opencode/agents/helper.MD": "mode: subagent" }, false],
     [
+      "named upper-case extension",
+      {
+        "opencode.json": json({ helper: { mode: "subagent" } }),
+        ".opencode/agents/review.MD": "name: helper\nmode: primary",
+      },
+      false,
+    ],
+    [
+      "named mixed-case extension",
+      {
+        "opencode.json": json({ helper: { mode: "subagent" } }),
+        ".opencode/agents/review.Md": `name: helper\n${deny}`,
+      },
+      false,
+    ],
+    [
       "undiscovered dependency",
       { "opencode.json": model, ".opencode/agents/node_modules/helper.md": "mode: subagent" },
       false,
@@ -1663,6 +1679,7 @@ test("setup refuses a model that a Markdown definition of the same seat override
   const text = JSON.stringify({ plugins: [target] });
   for (const [label, path, fields, refused] of [
     ["named", ".opencode/agents/w.md", `name: ${runner}\nmodel: fixture/old`, true],
+    ["named upper-case extension", ".opencode/agents/w.MD", `name: ${runner}\nmodel: fixture/old`, true],
     ["agent folder", `.opencode/agent/${runner}.md`, "model: fixture/old", true],
     ["agents folder", `.opencode/agents/${runner}.md`, "model: fixture/old", true],
     ["no model", `.opencode/agents/${runner}.md`, "description: Runner", false],
