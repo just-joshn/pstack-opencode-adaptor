@@ -1869,6 +1869,34 @@ test("setup refuses Markdown agent frontmatter it cannot read without running co
   }
 });
 
+test("setup reads frontmatter OpenCode recovers by quoting a top-level value with a colon", async () => {
+  const input = withRoles({ "interrogate reviewers": ["helper", "team: reviewer"] });
+  const deny = 'permissions:\n  - action: edit\n    resource: "*"\n    effect: deny';
+  for (const [label, path, fields, accepted] of [
+    ["selected", "helper.md", "description: Use this agent when: reviewing code\nmode: subagent", true],
+    ["unrelated", "docs.md", "description: Use this agent when: reviewing # code \nmode: primary", true],
+    ["two colons", "helper.md", "description: a: b: c\nmode: primary", false],
+    ["nested rules kept", "helper.md", `description: Use: it\nmode: subagent\n${deny}`, false],
+    ["colon in the name", "team.md", "name: team: reviewer\nmode: primary", false],
+    ["trailing text after a flow value", "helper.md", "description: [a] b: c\nmode: primary", false],
+  ]) {
+    const dir = join(scratch, "markdown colon", label);
+    const file = join(dir, "opencode.json");
+    await mkdir(join(dir, ".opencode/agents"), { recursive: true });
+    await writeFile(join(dir, ".opencode/agents", path), `---\n${fields}\n---\nHelp.`);
+    const text = JSON.stringify({ plugins: [target], agents: { helper: { mode: "subagent" } } });
+    for (const [plan, action] of [
+      [input, "--preview"],
+      [{}, "--repair"],
+      [input, "--apply"],
+    ]) {
+      await writeFile(file, text);
+      if (accepted || action === "--repair") setup(file, plan, action);
+      else assert.throws(() => setup(file, plan, action), /cannot serve/, JSON.stringify({ label, action }));
+    }
+  }
+});
+
 test("setup writes through a symlinked config and keeps the file mode", async () => {
   const dir = join(scratch, "linked");
   await mkdir(join(dir, "dotfiles"), { recursive: true });
@@ -2350,6 +2378,11 @@ test("readiness catches a project Markdown reviewer that overrides its filename"
   await writeFile(
     join(dir, "opencode.json"),
     JSON.stringify({ plugins: [{ package: target, options: { roleSeats: [reader] } }] }),
+  );
+  assert.throws(() => readiness(dir), { status: 1, stderr: /pstack\/readonly\/research/ });
+  await writeFile(
+    join(agents, "local.md"),
+    `---\nname: ${reader}\ndescription: Review when: asked\n---\nReview only.\n`,
   );
   assert.throws(() => readiness(dir), { status: 1, stderr: /pstack\/readonly\/research/ });
 });
