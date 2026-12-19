@@ -1452,6 +1452,35 @@ test("setup merges Markdown agents the way OpenCode discovers them", async () =>
   assert.deepEqual(wrong, []);
 });
 
+test("setup refuses a model that a Markdown definition of the same seat overrides", async () => {
+  const text = JSON.stringify({ plugins: [target] });
+  for (const [label, path, fields, refused] of [
+    ["named", ".opencode/agents/w.md", `name: ${runner}\nmodel: fixture/old`, true],
+    ["agent folder", `.opencode/agent/${runner}.md`, "model: fixture/old", true],
+    ["agents folder", `.opencode/agents/${runner}.md`, "model: fixture/old", true],
+    ["no model", `.opencode/agents/${runner}.md`, "description: Runner", false],
+    ["same model", `.opencode/agents/${runner}.md`, `model: ${plan.models[runner]}`, false],
+  ]) {
+    const dir = join(scratch, "markdown model", label);
+    const file = join(dir, "opencode.json");
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), `---\nmode: subagent\n${fields}\n---\nHelp.`);
+    for (const action of ["--preview", "--apply"]) {
+      await writeFile(file, text);
+      if (!refused) {
+        setup(file, plan, action);
+        continue;
+      }
+      assert.throws(
+        () => setup(file, plan, action),
+        ({ stderr }) => stderr.includes(join(dir, path)) && stderr.includes("fixture/old"),
+        JSON.stringify({ label, action }),
+      );
+      assert.equal(await readFile(file, "utf8"), text);
+    }
+  }
+});
+
 test("setup refuses a local Markdown reviewer that would survive plugin disablement", async () => {
   const dir = join(scratch, "native reviewer");
   const file = join(dir, "opencode.json");
