@@ -189,10 +189,11 @@ export default Plugin.define({
       for (const tool of Object.keys(event.tools)) {
         if (unregistered || !permits(event.agent, tool, skillIDs)) delete event.tools[tool]
       }
-      const instructions = profiles.get(event.agent)?.instructions
-      if (instructions) event.system.push({ type: "text", text: instructions })
-      if (isReadOnly(event.agent)) {
-        event.messages.unshift({ role: "system", content: [{ type: "text", text: readonlyRules }] })
+      const instructions =
+        profiles.get(event.agent)?.instructions ??
+        (isReadOnly(event.agent) ? readonlyRules : undefined)
+      if (instructions) {
+        event.messages.unshift({ role: "system", content: [{ type: "text", text: instructions }] })
       }
     })
     await ctx.permission.hook("evaluate", async (event) => {
