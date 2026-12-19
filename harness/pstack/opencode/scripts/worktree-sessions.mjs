@@ -129,7 +129,15 @@ function resolvesInto(path, tree) {
 
 function evidence({ data }) {
   const exactPaths = [];
+  const addDirectory = (location) => {
+    const dir = location?.directory;
+    if (typeof dir === "string" && isAbsolute(dir)) exactPaths.push(dir);
+  };
   const messages = data.map(({ files, payload, ...message }) => {
+    if (message.type === "move") {
+      addDirectory(payload?.location);
+      return message;
+    }
     const { files: pending, ...prompt } = payload ?? {};
     for (const { source } of files ?? pending ?? []) {
       if (source?.type !== "uri") continue;
@@ -139,9 +147,8 @@ function evidence({ data }) {
     }
     if (message.type === "location-switched") {
       const { location, previous, ...rest } = message;
-      for (const dir of [location?.directory, previous?.location?.directory]) {
-        if (typeof dir === "string" && isAbsolute(dir)) exactPaths.push(dir);
-      }
+      addDirectory(location);
+      addDirectory(previous?.location);
       return { ...rest, payload: prompt };
     }
     return { ...message, payload: prompt };
