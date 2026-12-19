@@ -337,6 +337,13 @@ test("a file URL attachment marks its worktree recent however the path is encode
   }
 });
 
+test("a path written after file: without encoding still marks its worktree recent", () => {
+  const fx = fixture("pc%20t");
+  const text = { type: "user", payload: { text: `Please review file://${fx.wt}/a.txt` } };
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { inbox: [text] } });
+  assert.equal(audit(fx).BUCKET, "verify-recent-chat");
+});
+
 test("a file URL counts for the checkout it names, not a sibling sharing its prefix", () => {
   for (const [mention, named] of [
     [(beta) => `${encoders.lower(`${beta}+ui`)}/src/foo.ts`, ["beta+ui"]],
