@@ -43,7 +43,11 @@ function effortRank(model: Model, variant?: Model["variants"][number], efforts?:
   for (const field of Object.keys(body)) {
     if (openai && (field === "metadata" || field === "store")) continue
     if (anthropic && field === "metadata") continue
-    if (model.package === openaiCompatible && field === "reasoning_effort") continue
+    if (
+      model.package === openaiCompatible &&
+      (field === "reasoning_effort" || field === "temperature" || field === "user")
+    )
+      continue
     return -1
   }
   if (Object.hasOwn(body, "reasoning_effort")) return rank(body.reasoning_effort)
