@@ -315,6 +315,25 @@ test("a session elsewhere that names only a sibling path leaves the worktree alo
   assert.equal(r.BUCKET, "safe");
 });
 
+test("a literal path mention must start at the worktree path, not inside another path", () => {
+  const fx = fixture();
+  for (const [text, named] of [
+    [`${fx.wt}/a.txt`, true],
+    [`Review:\n${fx.wt}/a.txt`, true],
+    [`Review ("${fx.wt}").`, true],
+    [`Review:(${fx.wt}).`, true],
+    [`Review ${fx.dir}/foreign${fx.wt}`, false],
+    [`Review "${fx.dir}/foreign\\n${fx.wt}/a.txt"`, false],
+    [`Review ${fx.dir}/foreign${fx.wt}, then ${fx.wt}/a.txt`, true],
+  ]) {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+      ses_main: { inbox: [{ type: "user", payload: { text } }] },
+    });
+    const row = audit(fx);
+    assert.deepEqual([row.SESSION, row.BUCKET], named ? ["ses_main", "verify-recent-chat"] : ["-", "safe"], text);
+  }
+});
+
 test("a path mention counts for the checkout it names, not a sibling sharing its prefix", () => {
   for (const [mention, named] of [
     ["${beta}.", ["beta"]],
