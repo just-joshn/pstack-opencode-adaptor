@@ -2328,7 +2328,12 @@ test("overnight playbooks route users to native wakes", async () => {
   const playbooks = [
     "skills/poteto-mode/playbooks/autonomous-run.md",
     "skills/poteto-mode/playbooks/autopilot-full.md",
+    "skills/poteto-mode/playbooks/bug-fix.md",
+    "skills/poteto-mode/playbooks/shipping.md",
+    "skills/poteto-mode/playbooks/visual-parity.md",
     "docs/guide/07-overnight.md",
+    "skills/poteto-help/SKILL.md",
+    "README.md",
   ];
   for (const path of playbooks) {
     const text = await readFile(new URL(path, pkg), "utf8");
@@ -2341,6 +2346,8 @@ test("skill-authoring playbooks route users to native authoring", async () => {
     "skills/poteto-mode/playbooks/authoring-a-skill.md",
     "skills/automate-me/SKILL.md",
     "docs/guide/09-make-it-yours.md",
+    "skills/poteto-help/SKILL.md",
+    "README.md",
   ];
   for (const path of playbooks) {
     const text = await readFile(new URL(path, pkg), "utf8");
