@@ -1,5 +1,24 @@
 # Changelog
 
+## [4.2.0] - 2026-12-18
+
+### Added
+
+- Run `node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"` to check plugin activation and find independent reviewers in OpenCode config and Markdown agent files.
+- Rerun `/pstack:setup-pstack` to migrate native read-only reviewers to `options.readonlyAgents`. The [upgrade guide](README.md#upgrade-or-disable-safely) explains how to use `--repair` without changing role choices. Rename or move conflicting Markdown agents separately before disabling pstack.
+
+### Changed
+
+- Setup checks the supplied config for primary-only agents, one-step limits and blanket permission denials. Arena runners need edit access, and Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` for Arena cross-judges.
+- `/pstack:sharpen` checks project context before rewriting a request and leaves unconfirmed requirements open.
+
+### Fixed
+
+- Read-only workers receive their instructions before the task on first and resumed requests, including when they have a custom prompt.
+- Setup preserves `{env:...}` and `{file:...}` references, respects plugin enablement order, and catches blanket permission denials such as `?*` and `*?`. Invalid `bareAliases` values leave bare commands off and produce a warning.
+- The worktree audit checks paginated session results, prioritizes running turns, and follows symlink paths after a subdirectory rename. Missing evidence prompts verification before cleanup.
+- Statechart reports errors thrown by custom views on Node 26.
+
 ## [4.1.0] - 2026-12-17
 
 ### Added
