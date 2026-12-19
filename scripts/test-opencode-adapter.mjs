@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { json } from "node:stream/consumers";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -274,8 +274,8 @@ async function location(name, active = true) {
 
 const runner = "pstack/poteto-agent/runner";
 const target = fileURLToPath(pkg);
-const setup = (file, plan, action = "--apply", env = {}) =>
-  execFileSync(process.execPath, [fileURLToPath(new URL("src/setup.mjs", pkg)), file, target, action], {
+const setup = (file, plan, action = "--apply", env = {}, plugin = target) =>
+  execFileSync(process.execPath, [fileURLToPath(new URL("src/setup.mjs", pkg)), file, plugin, action], {
     input: JSON.stringify(plan),
     encoding: "utf8",
     stdio: "pipe",
@@ -661,27 +661,53 @@ test("setup respects tool.use policies that block every shell command or edit", 
 });
 
 test("setup and repair refuse a plugin.use policy that keeps pstack from loading", async () => {
-  const file = join(scratch, "plugin-policy.json");
+  const dir = join(scratch, "plugin policy");
+  await mkdir(dir);
+  const file = join(dir, "opencode.json");
   const policy = (resource, effect = "deny") => ({ action: "plugin.use", resource, effect });
-  for (const [policies, enabled] of [
-    [[policy("*")], false],
-    [[policy("pstack")], false],
-    [[policy(target)], false],
-    [[policy("*"), policy("other", "allow")], false],
-    [[policy("*"), policy("pstack", "allow")], true],
-    [[policy("other")], true],
+  const local = target.replace(/\/$/, "");
+  const git = "github:acme/pstack#main::path:harness/pstack/opencode";
+  for (const [plugin, policies, enabled] of [
+    [target, [policy("*")], false],
+    [target, [policy(local)], false],
+    [target, [policy(`${dirname(local)}/*`)], false],
+    [target, [{ action: "integration.use", resource: `plugin:${local}`, effect: "deny" }], false],
+    [target, [policy("*"), policy("other", "allow")], false],
+    [target, [policy("*"), policy("pstack", "allow")], false],
+    [target, [policy("pstack")], true],
+    [target, [policy("*"), policy(local, "allow")], true],
+    [target, [policy("*"), policy(`${dirname(local)}/*`, "allow")], true],
+    [target, [policy("other")], true],
+    [relative(dir, local), [policy("*"), policy(relative(dir, local), "allow")], false],
+    [relative(dir, local), [policy(local)], false],
+    [relative(dir, local), [policy(relative(dir, local))], true],
+    [relative(dir, local), [policy("*"), policy(local, "allow")], true],
+    [pathToFileURL(local).href, [policy("*"), policy(local, "allow")], true],
+    [git, [policy("*"), policy("pstack", "allow")], false],
+    [git, [policy("*"), policy("github:acme/*", "allow")], false],
+    [git, [policy(git)], false],
+    [git, [policy("github:*")], false],
+    [git, [policy("pstack")], true],
+    [git, [policy("*"), policy(git, "allow")], true],
+    ["pstack@4.2.0", [policy("pstack@4.2.0")], false],
+    ["pstack@4.2.0", [policy("pst*")], false],
+    ["pstack@4.2.0", [policy("*"), policy("pst*", "allow")], true],
+    ["alias@npm:pstack@4", [policy("pstack")], false],
+    ["acme/pstack", [policy("*"), policy("github:acme/pstack", "allow")], true],
+    ["https://github.com/acme/pstack", [policy("*"), policy("git+https://github.com/acme/pstack.git", "allow")], true],
   ]) {
-    const text = JSON.stringify({ plugins: [target], policies });
-    for (const [input, action] of [
-      [plan, "--preview"],
-      [plan, "--apply"],
-      [{}, "--repair"],
-    ]) {
+    const text = JSON.stringify({ plugins: [plugin], policies });
+    for (const action of plugin === target ? ["--preview", "--apply", "--repair"] : ["--preview"]) {
       await writeFile(file, text);
-      if (enabled) setup(file, input, action);
+      const label = JSON.stringify({ plugin, policies, action });
+      if (enabled) setup(file, plan, action, {}, plugin);
       else {
-        assert.throws(() => setup(file, input, action), /policy/, JSON.stringify(policies));
-        assert.equal(await readFile(file, "utf8"), text);
+        assert.throws(
+          () => setup(file, plan, action, {}, plugin),
+          ({ stderr }) => /plugin\.use/.test(stderr),
+          label,
+        );
+        assert.equal(await readFile(file, "utf8"), text, label);
       }
     }
   }
@@ -711,6 +737,48 @@ test("repair refuses a legacy reviewer whose ID comes from a substitution", asyn
   await writeFile(file, text);
   setup(file, {}, "--repair", { PSTACK_PROBE_ID: "custom" });
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")).agents, { "{env:PSTACK_PROBE_ID}": agent });
+});
+
+test("setup refuses a reviewer in the legacy agent or mode map and keeps other legacy entries", async () => {
+  const dir = join(scratch, "legacy maps");
+  await mkdir(dir);
+  await writeFile(join(dir, "name.txt"), `${reader}\n`);
+  const file = join(dir, "opencode.json");
+  const legacy = { mode: "subagent", model: "fixture/reader" };
+  for (const map of ["agent", "mode"]) {
+    for (const [key, env] of [
+      [reader, {}],
+      ["pstack/readonly", {}],
+      ["{file:name.txt}", {}],
+      ["{env:PSTACK_PROBE_ID}", { PSTACK_PROBE_ID: reader }],
+    ]) {
+      const text = JSON.stringify({ plugins: [target], [map]: { [key]: legacy, other: legacy } });
+      for (const [input, action] of [
+        [plan, "--preview"],
+        [plan, "--apply"],
+        [{}, "--repair"],
+      ]) {
+        await writeFile(file, text);
+        assert.throws(
+          () => setup(file, input, action, env),
+          ({ stderr }) => stderr.includes(`"${map}"`) && stderr.includes(key) && stderr.includes('"agents"'),
+          JSON.stringify({ map, key, action }),
+        );
+        assert.equal(await readFile(file, "utf8"), text);
+      }
+    }
+  }
+  const kept = { agent: { other: legacy, "{env:PSTACK_PROBE_ID}": legacy }, mode: { focus: { prompt: "Focus." } } };
+  for (const [input, action] of [
+    [plan, "--preview"],
+    [{}, "--repair"],
+    [plan, "--apply"],
+  ]) {
+    await writeFile(file, JSON.stringify({ plugins: [target], ...kept }));
+    setup(file, input, action, { PSTACK_PROBE_ID: "custom" });
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    assert.deepEqual({ agent: saved.agent, mode: saved.mode }, kept);
+  }
 });
 
 test("setup drops an unset env placeholder like OpenCode instead of rejecting the config", async () => {
