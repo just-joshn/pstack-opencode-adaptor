@@ -838,6 +838,7 @@ test("setup answers ordinary secret-file denylists quickly and still refuses one
     [seat({ permissions: folders }), true],
     [seat({ permissions: denylist("/srv/secret/*") }), false],
     [fallback, true],
+    [{ ...seat({ permissions: denylist("~/src/*") }), policies: fallback.policies }, true],
   ]) {
     await writeFile(file, JSON.stringify(original));
     const started = performance.now();
