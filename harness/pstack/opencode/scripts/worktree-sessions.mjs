@@ -118,6 +118,21 @@ function resolvesInto(path, tree) {
   }
 }
 
+function evidence({ data }) {
+  const attachments = [];
+  const messages = data.map(({ files, payload, ...message }) => {
+    const { files: pending, ...prompt } = payload ?? {};
+    for (const { source } of files ?? pending ?? []) {
+      if (source?.type !== "uri") continue;
+      try {
+        attachments.push(fileURLToPath(source.uri));
+      } catch {}
+    }
+    return { ...message, payload: prompt };
+  });
+  return { attachments, text: JSON.stringify(messages) };
+}
+
 function paged(operation, fixed, first, each) {
   const seen = new Set();
   let next;
@@ -129,7 +144,7 @@ function paged(operation, fixed, first, each) {
       maxBuffer: 1 << 30,
     });
     const page = JSON.parse(text);
-    each(page, text);
+    each(page);
     next = page.cursor?.next;
     if (next != null && (typeof next !== "string" || !next || seen.has(next) || seen.size >= 499))
       throw new Error(`Incomplete ${operation}`);
@@ -141,10 +156,16 @@ const server = process.env.PSTACK_OPENCODE_SERVER;
 const args = [...(server ? ["--server", server] : []), "api"];
 paged("session.list", [], ["limit=200", "order=desc"], (page) => page.data.forEach(record));
 for (const { id, found } of elsewhere) {
-  const scan = (_, text) => {
+  const scan = (page) => {
+    const { attachments, text } = evidence(page);
     const { plain, paths } = decodeFileURLs(text);
     for (const tree of trees) {
-      if (mentions(text, tree) || mentions(plain, tree) || paths.some((path) => resolvesInto(path, tree)))
+      if (
+        mentions(text, tree) ||
+        mentions(plain, tree) ||
+        paths.some((path) => resolvesInto(path, tree)) ||
+        attachments.some((path) => resolvesInto(path, tree))
+      )
         note(tree, found);
     }
   };
