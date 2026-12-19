@@ -1781,27 +1781,59 @@ test("setup merges Markdown agents the way OpenCode discovers them", async () =>
 
 test("setup refuses a model that a Markdown definition of the same seat overrides", async () => {
   const text = JSON.stringify({ plugins: [target] });
-  for (const [label, path, fields, refused] of [
-    ["named", ".opencode/agents/w.md", `name: ${runner}\nmodel: fixture/old`, true],
-    ["named upper-case extension", ".opencode/agents/w.MD", `name: ${runner}\nmodel: fixture/old`, true],
-    ["agent folder", `.opencode/agent/${runner}.md`, "model: fixture/old", true],
-    ["agents folder", `.opencode/agents/${runner}.md`, "model: fixture/old", true],
-    ["no model", `.opencode/agents/${runner}.md`, "description: Runner", false],
-    ["same model", `.opencode/agents/${runner}.md`, `model: ${plan.models[runner]}`, false],
+  for (const [label, path, fields, runs, model = plan.models[runner]] of [
+    ["named", ".opencode/agents/w.md", `name: ${runner}\nmodel: fixture/old`, "fixture/old"],
+    ["named upper-case extension", ".opencode/agents/w.MD", `name: ${runner}\nmodel: fixture/old`, "fixture/old"],
+    ["agent folder", `.opencode/agent/${runner}.md`, "model: fixture/old", "fixture/old"],
+    ["agents folder", `.opencode/agents/${runner}.md`, "model: fixture/old", "fixture/old"],
+    ["no model", `.opencode/agents/${runner}.md`, "description: Runner", undefined],
+    ["same model", `.opencode/agents/${runner}.md`, `model: ${plan.models[runner]}`, undefined],
+    ["V1 variant", `.opencode/agents/${runner}.md`, "model: fixture/reader\nvariant: high", "fixture/reader#high"],
+    [
+      "variant in a V2 file",
+      `.opencode/agents/${runner}.md`,
+      "model: fixture/reader\nvariant: high\ndisabled: false",
+      "fixture/reader#high",
+    ],
+    [
+      "variant beside a model variant",
+      `.opencode/agents/${runner}.md`,
+      "model: fixture/reader#low\nvariant: high",
+      "fixture/reader#low",
+      "fixture/reader#high",
+    ],
+    [
+      "same model and variant",
+      `.opencode/agents/${runner}.md`,
+      "model: fixture/reader\nvariant: high",
+      undefined,
+      "fixture/reader#high",
+    ],
+    ["variant without a model", `.opencode/agents/${runner}.md`, "variant: high", undefined],
+    ["empty variant", `.opencode/agents/${runner}.md`, 'model: fixture/reader\nvariant: ""', undefined],
+    ["variant with a hash", `.opencode/agents/${runner}.md`, "model: fixture/reader\nvariant: a#b", undefined],
+    ["numeric variant", `.opencode/agents/${runner}.md`, "model: fixture/reader\nvariant: 3", undefined],
+    [
+      "variant in a V1 file",
+      `.opencode/agents/${runner}.md`,
+      "model: fixture/reader\nvariant: high\ntemperature: 0.2",
+      "fixture/reader#high",
+    ],
   ]) {
     const dir = join(scratch, "markdown model", label);
     const file = join(dir, "opencode.json");
+    const input = { ...plan, models: { ...plan.models, [runner]: model } };
     await mkdir(dirname(join(dir, path)), { recursive: true });
     await writeFile(join(dir, path), `---\nmode: subagent\n${fields}\n---\nHelp.`);
     for (const action of ["--preview", "--apply"]) {
       await writeFile(file, text);
-      if (!refused) {
-        setup(file, plan, action);
+      if (!runs) {
+        setup(file, input, action);
         continue;
       }
       assert.throws(
-        () => setup(file, plan, action),
-        ({ stderr }) => stderr.includes(join(dir, path)) && stderr.includes("fixture/old"),
+        () => setup(file, input, action),
+        ({ stderr }) => stderr.includes(join(dir, path)) && stderr.includes(`would run ${runs} from`),
         JSON.stringify({ label, action }),
       );
       assert.equal(await readFile(file, "utf8"), text);
