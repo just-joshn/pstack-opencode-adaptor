@@ -1,3 +1,42 @@
+import { Machine } from "@opencode/schema/machine"
+import { Workspace } from "@opencode/schema/workspace"
+import { Schema } from "effect"
+
+export const windows = process.platform === "win32"
+const windowsPath = /^(?:[A-Za-z]:[\\/]|\/\/|\\\\)/
+const isMachine = Schema.is(Machine.Name)
+const isWorkspace = Schema.is(Workspace.ID)
+
+export function ignoresResourceCase(action, resource = "", inWorkspace = false) {
+  if (!["external_directory", "read", "edit"].includes(action)) return windows
+  if (windowsPath.test(resource)) return true
+  const colon = resource.indexOf(":")
+  if (colon > 1) {
+    const prefix = resource.slice(0, colon)
+    const workspace = isWorkspace(prefix)
+    if (
+      (prefix === "local" || workspace || isMachine(prefix)) &&
+      windowsPath.test(resource.slice(colon + 1))
+    )
+      return true
+    if (workspace) return false
+  }
+  return !inWorkspace && (windows || process.platform === "darwin")
+}
+
+// OpenCode uses RegExp `i` without `u`: no multi-code-unit folds or non-ASCII to ASCII folds.
+function fold(char) {
+  const upper = char.toUpperCase()
+  return upper.length === 1 && (char.charCodeAt(0) < 128 || upper.charCodeAt(0) >= 128)
+    ? upper
+    : char
+}
+
+function normalize(text, ignoreCase) {
+  const normalized = text.replaceAll("\\", "/")
+  return ignoreCase ? normalized.split("").map(fold).join("") : normalized
+}
+
 function includeEmptyStars(pattern, indices) {
   const result = new Set(indices)
   for (const i of result) if (pattern[i] === "*") result.add(i + 1)
@@ -26,9 +65,9 @@ function accepts(pattern, state) {
   )
 }
 
-export function wildcard(pattern, value) {
-  const glob = pattern.replaceAll("\\", "/")
-  return accepts(glob, consume(glob, value.replaceAll("\\", "/")))
+export function wildcard(pattern, value, ignoreCase = false) {
+  const glob = normalize(pattern, ignoreCase)
+  return accepts(glob, consume(glob, normalize(value, ignoreCase)))
 }
 
 const otherCharacter = null
@@ -36,19 +75,25 @@ const maxStates = 20_000
 
 // A layer's prefix is matched before the resource, as tool.use policies see `action:resource`.
 function compile(layers) {
-  const rules = layers.flatMap(({ rules }, layer) =>
+  const rules = layers.flatMap(({ rules, prefix = "", ignoreCase = false }, layer) =>
     rules.map(({ resource, effect }) => ({
-      pattern: resource.replaceAll("\\", "/"),
+      pattern: normalize(resource, ignoreCase),
+      prefix: normalize(prefix, ignoreCase),
+      ignoreCase,
       effect,
       layer,
     })),
   )
-  const start = rules.map(({ pattern, layer }) => consume(pattern, layers[layer].prefix ?? ""))
+  const start = rules.map(({ pattern, prefix }) => consume(pattern, prefix))
   return { layers, rules, start }
 }
 
-const advance = ({ rules }, state, char) =>
-  rules.map(({ pattern }, i) => step(pattern, state[i], char))
+function advance({ rules }, state, char) {
+  const folded = char === otherCharacter ? char : fold(char)
+  return rules.map(({ pattern, ignoreCase }, i) =>
+    step(pattern, state[i], ignoreCase ? folded : char),
+  )
+}
 
 // A resource passes when no layer's last matching rule denies it.
 function allows({ layers, rules }, state) {
@@ -95,9 +140,8 @@ const run = (side, tokens) => tokens.reduce((state, char) => advance(side, state
 // character, often yields a witness long before the exhaustive search would reach one.
 function candidates(...sides) {
   const result = [[otherCharacter], ["/", otherCharacter]]
-  for (const { layers, rules } of sides) {
-    for (const { pattern, layer } of rules) {
-      const prefix = layers[layer].prefix ?? ""
+  for (const { rules } of sides) {
+    for (const { pattern, prefix } of rules) {
       const tokens = (pattern.startsWith(prefix) ? pattern.slice(prefix.length) : pattern).split("")
       result.push(tokens.map((token) => (token === "*" || token === "?" ? otherCharacter : token)))
       result.push(

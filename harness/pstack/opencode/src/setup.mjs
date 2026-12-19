@@ -31,7 +31,13 @@ import {
 } from "jsonc-parser"
 import npa from "npm-package-arg"
 import { agentFiles, agentID, frontmatter } from "./agent-files.mjs"
-import { allowsExternalFile, allowsNonemptyResource, wildcard } from "./permissions.mjs"
+import {
+  allowsExternalFile,
+  allowsNonemptyResource,
+  ignoresResourceCase,
+  wildcard,
+  windows,
+} from "./permissions.mjs"
 import {
   decodeReviewers,
   expandHome,
@@ -301,10 +307,16 @@ function checkRole(role, id, agent, effective) {
   const layers = isReviewer(id)
     ? [[...local, ...permissions], local]
     : [[...defaults, ...permissions, ...local]]
-  const layersFor = (action) => [
-    ...layers.map((rules) => ({ rules: rules.filter((rule) => wildcard(rule.action, action)) })),
-    { rules: statements(effective, "tool.use"), prefix: `${action}:` },
-  ]
+  const layersFor = (action) => {
+    const ignoreCase = ignoresResourceCase(action)
+    return [
+      ...layers.map((rules) => ({
+        rules: rules.filter((rule) => wildcard(rule.action, action, windows)),
+        ignoreCase,
+      })),
+      { rules: statements(effective, "tool.use"), prefix: `${action}:`, ignoreCase },
+    ]
+  }
   const able = (need) => {
     const { actions = [need], allows = ([layers]) => allowsNonemptyResource(layers, need) } =
       abilities[need] ?? {}

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { type Agent, Model, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
-import { wildcard } from "./permissions.mjs"
+import { ignoresResourceCase, wildcard, windows } from "./permissions.mjs"
 import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const root = new URL("../", import.meta.url)
@@ -205,12 +205,20 @@ export default Plugin.define({
       const own = agent ? ownRules.get(agent) : undefined
       if (own && event.effect !== "deny" && event.resources.length) {
         const { permissions = [] } = await ctx.session.get({ sessionID: event.sessionID })
-        const rules = [...own, ...permissions].filter((rule) => wildcard(rule.action, event.action))
-        const effects = event.resources.map(
-          (resource) =>
-            rules.filter((rule) => wildcard(rule.resource, resource)).at(-1)?.effect ??
-            event.effect,
+        const rules = [...own, ...permissions].filter((rule) =>
+          wildcard(rule.action, event.action, windows),
         )
+        const effects = event.resources.map((resource) => {
+          const ignoreCase = ignoresResourceCase(
+            event.action,
+            resource,
+            ctx.location.workspaceID !== undefined,
+          )
+          return (
+            rules.filter((rule) => wildcard(rule.resource, resource, ignoreCase)).at(-1)?.effect ??
+            event.effect
+          )
+        })
         event.effect = effects.includes("deny") ? "deny" : effects.includes("ask") ? "ask" : "allow"
       }
       if (!permits(agent, event.action, event.resources)) event.effect = "deny"
