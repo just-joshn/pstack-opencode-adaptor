@@ -112,3 +112,21 @@ test("GitLab model planning does not infer effort for workflow or unregistered r
     choices.flatMap((seat) => [seat, { ...seat, issue: confirm }]),
   );
 });
+
+test("GitLab model planning follows the canonical provider of an alias", async () => {
+  const id = "duo-chat-gpt-5-5";
+  const variants = [
+    { id: "max", settings: { reasoningEffort: "max" } },
+    { id: "high", settings: { reasoningEffort: "high" } },
+  ];
+  const models = [
+    { providerID: "gitlab-fixture", canonical: "gitlab", id, modelID: id, variants },
+    { providerID: "unrelated-fixture", canonical: "unrelated", id, modelID: id, variants },
+  ];
+  const alias = `gitlab-fixture/${id}`;
+  const unrelated = { model: `unrelated-fixture/${id}#max` };
+  assert.deepEqual(
+    await plan(models, [{ model: `${alias}#max` }, { model: `${alias}#max`, target: "high" }, unrelated]),
+    [{ model: `${alias}#max`, issue: cap }, { model: `${alias}#high` }, unrelated],
+  );
+});
