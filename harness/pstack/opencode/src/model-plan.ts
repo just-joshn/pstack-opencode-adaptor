@@ -340,6 +340,61 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
         "stop_sequences",
         "tool_choice",
       )
+    case "aisdk:gitlab-ai-provider": {
+      if (model.providerID !== "gitlab") break
+      const id = model.modelID
+      if (
+        /^duo-chat-(fable-5(-[12])?|opus-(4-[5-8]|5(-5)?)|sonnet-(4-[56]|5(-5)?)|haiku-(4-5|5-5))$/.test(
+          id,
+        )
+      ) {
+        const thinking = record(settings.thinking)
+        const rawThinking = record(body.thinking)
+        const { known, uncertain } = nestedEffort(
+          rank(thinking?.type === "adaptive" ? thinking.effort : undefined),
+          body.output_config,
+          "effort",
+          "format",
+        )
+        return {
+          known,
+          uncertain:
+            uncertain ||
+            thinking?.type === "enabled" ||
+            (Object.hasOwn(body, "thinking") &&
+              (!rawThinking ||
+                Object.keys(rawThinking).some(
+                  (key) => !["type", "display", "block_binding"].includes(key),
+                ) ||
+                (Object.hasOwn(rawThinking, "type") && rawThinking.type !== "adaptive"))),
+        }
+      }
+      const generated = rank(settings.reasoningEffort)
+      if (
+        /^duo-chat-gpt-(6-(2-(astra|sol)|1-sol|astra|sol|luna)|5-6-(sol|terra|luna)|5(-[23])?-codex)$/.test(
+          id,
+        )
+      ) {
+        const { known, uncertain } = nestedEffort(generated, body.reasoning, "effort", "summary")
+        return {
+          known,
+          uncertain:
+            uncertain || Object.hasOwn(body, "thinking") || Object.hasOwn(body, "reasoning_effort"),
+        }
+      }
+      if (/^duo-chat-gpt-5-([125]|4(-mini|-nano)?|mini)$/.test(id)) {
+        const raw = Object.hasOwn(body, "reasoning_effort")
+        const known = raw ? rank(body.reasoning_effort) : generated
+        return {
+          known,
+          uncertain:
+            (raw && known < 0) ||
+            Object.hasOwn(body, "thinking") ||
+            Object.hasOwn(body, "reasoning"),
+        }
+      }
+      break
+    }
     case "aisdk:@opencode/claude-agent": {
       const known = rank(settings.effort)
       const valid = known >= rank("low")
@@ -366,9 +421,8 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       )
       return { known, uncertain: uncertain || typeof thinking?.thinkingBudget === "number" }
     }
-    default:
-      return { known: -1, uncertain: Object.keys(body).length > 0 }
   }
+  return { known: -1, uncertain: Object.keys(body).length > 0 }
 }
 
 function planSeat({ model: ref, target, efforts }: Seat, catalog: Catalog) {
