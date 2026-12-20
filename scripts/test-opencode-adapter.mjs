@@ -79,6 +79,10 @@ const seats = [
 const cap = "Choose an effort at or below xhigh.";
 const confirmEffort = "Confirm the selected variant's effort before changing its budget.";
 const nativeChatModels = {
+  baseten: "deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast",
+  "cloudflare-workers-ai": "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+  deepinfra: "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+  digitalocean: "openai-gpt-6.3-astra",
   mistral: "mistral-5-flash",
   "fireworks-ai": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
   togetherai: "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast",
@@ -87,6 +91,7 @@ const nativeChatModels = {
   cerebras: "inkling-2-small",
   moonshotai: "kimi-k3.1-pro",
   deepseek: "deepseek-v4-pro",
+  "zai-coding-plan": "glm-5.4",
 };
 const nativeGatewayMaxModels = {
   "amazon-bedrock/global.openai.gpt-6.3-astra": "xhigh",
@@ -95,6 +100,20 @@ const nativeGatewayMaxModels = {
   "amazon-bedrock/openai.gpt-6.3-astra": "xhigh",
   "vercel/deepseek/deepseek-v4.1-flash-1214-fast": "high",
   "vercel/anthropic/claude-fable-5.2-fast": "xhigh",
+  "venice/deepseek-v4-1-flash-1214": "high",
+};
+const explicitGatewayRoutes = {
+  chat: { modelID: "openai/gpt-fixture", raw: { reasoning_effort: "high" }, cleared: { reasoning_effort: null } },
+  messages: {
+    modelID: "meta/muse-fixture",
+    raw: { output_config: { effort: "high" } },
+    cleared: { output_config: null },
+  },
+  responses: {
+    modelID: "anthropic/fixture",
+    raw: { reasoning: { effort: "high" } },
+    cleared: { reasoning: null },
+  },
 };
 const nativeEffortAliases = {
   "openai-compatible-responses": "reasoningEffort",
@@ -107,6 +126,7 @@ const nativeEffortAliases = {
   "google-vertex/chat": "reasoningEffort",
   "google-vertex/responses": "reasoningEffort",
   "google-vertex/messages": "effort",
+  "openrouter/responses": "reasoningEffort",
 };
 const azureResponsesAliases = ["azure", "azure/responses"];
 const vertexThinkingAliases = ["google-vertex", "google-vertex/gemini", "google-vertex/interactions"];
@@ -163,6 +183,12 @@ const mixedEffortCases = [
   [{ model: "openrouter/overlay#mixed", target: "xhigh", efforts: { mixed: "low" } }, { issue: confirmEffort }],
   [{ model: "openrouter/budget#tokens", target: "xhigh", efforts: { tokens: "high" } }, { issue: confirmEffort }],
   [{ model: "openrouter/reasoner#mixed-flat", target: "xhigh" }, { issue: confirmEffort }],
+  [{ model: "openrouter/reasoner#flat-max" }, { issue: cap }],
+  [{ model: "openrouter/reasoner#nested-max" }, { issue: cap }],
+  [{ model: "openrouter/reasoner#flat-raw-max" }, { issue: cap }],
+  [{ model: "openrouter/reasoner#flat-raw-high", target: "high" }, {}],
+  [{ model: "openrouter/reasoner#flat-cleared" }, {}],
+  [{ model: "openrouter/reasoner#flat-cleared", target: "high" }, { issue: confirmEffort }],
   ...Object.keys(nativeEffortAliases).flatMap((route) => {
     const model = `fixture-${route.replaceAll("/", "-")}/worker`;
     return [
@@ -182,6 +208,18 @@ const mixedEffortCases = [
     [{ model: `${model}#max` }, { issue: cap }],
     [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#${variant}` }],
   ]),
+  ...Object.keys(explicitGatewayRoutes).flatMap((route) => {
+    const model = `fixture-vercel-${route}/worker`;
+    return [
+      [{ model: `${model}#max` }, { issue: cap }],
+      [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
+      [{ model: `${model}#raw` }, {}],
+      [{ model: `${model}#raw`, target: "high" }, {}],
+      [{ model: `${model}#cleared` }, {}],
+      [{ model: `${model}#cleared`, target: "high" }, { issue: confirmEffort }],
+      [{ model: `${model}#opaque`, target: "high" }, { issue: confirmEffort }],
+    ];
+  }),
   ...nativeHighModels.map((model) => [{ model, target: "high" }, { model: `${model}#high` }]),
   [{ model: "fixture-bedrock/routed#overlay", target: "xhigh" }, { model: "fixture-bedrock/routed#overlay" }],
   [{ model: "fixture-bedrock/routed#clear", target: "xhigh" }, { issue: confirmEffort }],
@@ -585,7 +623,18 @@ async function fixture(name, plugin, agents = {}) {
             models: {
               reasoner: {
                 modelID: "openai/gpt-6.1-sol",
-                variants: [{ id: "mixed-flat", settings: { reasoning: { effort: "low" }, reasoningEffort: "high" } }],
+                variants: [
+                  { id: "mixed-flat", settings: { reasoning: { effort: "low" }, reasoningEffort: "high" } },
+                  { id: "flat-max", settings: { reasoningEffort: "max" } },
+                  { id: "nested-max", settings: { reasoning: { effort: "max" }, reasoningEffort: "high" } },
+                  {
+                    id: "flat-raw-max",
+                    settings: { reasoning: { effort: "high" } },
+                    body: { reasoning_effort: "max" },
+                  },
+                  { id: "flat-raw-high", settings: { reasoningEffort: "max" }, body: { reasoning_effort: "high" } },
+                  { id: "flat-cleared", settings: { reasoningEffort: "max" }, body: { reasoning_effort: null } },
+                ],
               },
               overlay: {
                 settings: { reasoning: { effort: "high", exclude: true } },
@@ -658,7 +707,7 @@ async function fixture(name, plugin, agents = {}) {
             settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture", auth: "bearer", region: "us-east-1" },
           },
           ...Object.fromEntries(
-            ["vercel", "google", "xai", "groq", "cohere"].map((id) => [
+            ["vercel", "venice", "google", "xai", "groq", "cohere"].map((id) => [
               id,
               { settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" } },
             ]),
@@ -695,6 +744,28 @@ async function fixture(name, plugin, agents = {}) {
               },
             },
           },
+          ...Object.fromEntries(
+            Object.entries(explicitGatewayRoutes).map(([route, { modelID, raw, cleared }]) => [
+              `fixture-vercel-${route}`,
+              {
+                package: `@opencode/ai/providers/vercel-ai-gateway/${route}`,
+                settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+                models: {
+                  worker: {
+                    modelID,
+                    settings: { reasoningEffort: "max", ...(route === "messages" ? { effort: "low" } : {}) },
+                    variants: [
+                      { id: "max" },
+                      { id: "high", settings: { reasoningEffort: "high" } },
+                      { id: "raw", body: raw },
+                      { id: "cleared", body: cleared },
+                      { id: "opaque", body: { ...raw, providerOptions: { fixture: { effort: "max" } } } },
+                    ],
+                  },
+                },
+              },
+            ]),
+          ),
         },
       }),
     ),
