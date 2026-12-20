@@ -131,13 +131,26 @@ function resolvesInto(path, tree) {
   }
 }
 
+const shellToken = /'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<![^\s;|&()])#[^\n]*|(?<![<>])&(?=\/|file:)/gis;
+
 function evidence({ data }) {
   const exactPaths = [];
+  const shellCommands = [];
+  const addShellCommand = (command) => {
+    if (typeof command !== "string" || !command.includes("&")) return;
+    const separated = command.replace(shellToken, (token) => (token === "&" ? " " : token));
+    if (separated !== command) shellCommands.push(separated);
+  };
   const addDirectory = (location) => {
     const dir = location?.directory;
     if (typeof dir === "string" && isAbsolute(dir)) exactPaths.push(dir);
   };
   const messages = data.map(({ files, payload, ...message }) => {
+    if (message.type === "shell") addShellCommand(message.command);
+    if (message.type === "assistant")
+      for (const part of message.content ?? []) {
+        if (part.type === "tool" && part.name === "shell") addShellCommand(part.state?.input?.command);
+      }
     if (message.type === "move") {
       addDirectory(payload?.location);
       return message;
@@ -157,7 +170,7 @@ function evidence({ data }) {
     }
     return { ...message, payload: prompt };
   });
-  return { exactPaths, text: JSON.stringify(messages) };
+  return { exactPaths, text: JSON.stringify([messages, shellCommands]) };
 }
 
 function api(operation, params) {
