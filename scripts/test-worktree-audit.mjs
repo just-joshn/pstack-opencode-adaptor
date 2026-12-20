@@ -401,6 +401,33 @@ test("attached short options name paths only at word starts in recorded shell co
   );
 });
 
+test("grouped short options name attached paths only at shell word starts", () => {
+  const fx = fixture();
+  const file = join(fx.wt, "a.txt");
+  const cases = [
+    [{ type: "shell", command: `grep -nFf${file} a.txt` }, true],
+    [{ type: "shell", command: `grep -1nFf${file} a.txt` }, true],
+    [{ type: "shell", command: `grep '-1nFf${file}' a.txt` }, true],
+    [{ type: "shell", command: `grep "-nFf${file}" a.txt` }, true],
+    [{ type: "shell", command: `grep -nFf ${file} a.txt` }, true],
+    [{ type: "user", text: `Review grep -nFf${file} a.txt` }, false],
+    [{ type: "shell", command: `cat ${fx.dir}/foreign/-nFf${file}` }, false],
+    [{ type: "shell", command: `printf '%s' "foreign -nFf${file}"` }, false],
+    [{ type: "shell", command: `printf '%s' foreign\\ -nFf${file}` }, false],
+    [{ type: "shell", command: `true # ignore -nFf${file}` }, false],
+    [{ type: "shell", command: `grep -nFf${fx.wt}-other/a.txt a.txt` }, false],
+    [{ type: "shell", command: `printf '%s' --nFf${file}` }, false],
+  ];
+  const matches = cases.map(([message]) => {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: [message] } });
+    return [message.command ?? message.text, audit(fx).BUCKET];
+  });
+  assert.deepEqual(
+    matches,
+    cases.map(([message, named]) => [message.command ?? message.text, named ? "verify-recent-chat" : "safe"]),
+  );
+});
+
 test("an @ path mention in queued text needs a real token start", () => {
   const fx = fixture();
   for (const [text, bucket] of [
