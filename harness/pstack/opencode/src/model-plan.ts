@@ -137,13 +137,14 @@ function cloudflareRoute(model: Model) {
 }
 
 function sapEffort(modelID: string, settings: Fields): EffortEvidence {
+  const { api } = settings
+  const gpt = modelID.startsWith("gpt-")
+  const orchestration = api === undefined || api === "orchestration"
   if (
-    (settings.api !== undefined && settings.api !== "orchestration") ||
-    settings.orchestrationConfigRef !== undefined
+    settings.orchestrationConfigRef !== undefined ||
+    !(orchestration || (gpt && (api === "responses" || api === "foundation-models")))
   )
     return { known: -1, uncertain: true }
-  const params = record(settings.modelParams)
-  if (!params) return { known: -1, uncertain: settings.modelParams !== undefined }
 
   const sampling = [
     "temperature",
@@ -161,7 +162,15 @@ function sapEffort(modelID: string, settings: Fields): EffortEvidence {
     "seed",
     "stream_options",
   ]
-  if (modelID.startsWith("gpt-")) return nestedEffort(-1, params, "reasoning_effort", ...sampling)
+  if (gpt) {
+    const { known, uncertain } =
+      api === "responses"
+        ? nestedEffort(-1, settings.responses, "reasoningEffort", "reasoningSummary")
+        : nestedEffort(-1, settings.modelParams, "reasoning_effort", ...sampling)
+    return { known, uncertain: uncertain || (!orchestration && known < 0) }
+  }
+  const params = record(settings.modelParams)
+  if (!params) return { known: -1, uncertain: settings.modelParams !== undefined }
   if (modelID.startsWith("gemini-")) {
     const { known, uncertain } = nestedEffort(
       -1,
