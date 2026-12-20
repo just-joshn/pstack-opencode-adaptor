@@ -341,7 +341,7 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
         "tool_choice",
       )
     case "aisdk:gitlab-ai-provider": {
-      if (model.providerID !== "gitlab") break
+      if ((model.canonical ?? model.providerID) !== "gitlab") break
       const id = model.modelID
       if (
         /^duo-chat-(fable-5(-[12])?|opus-(4-[5-8]|5(-5)?)|sonnet-(4-[56]|5(-5)?)|haiku-(4-5|5-5))$/.test(
