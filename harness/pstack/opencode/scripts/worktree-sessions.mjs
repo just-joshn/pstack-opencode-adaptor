@@ -132,7 +132,7 @@ function resolvesInto(path, tree) {
 }
 
 const shellToken =
-  /(^|[\s;|&()])?('[^']*'|"(?:\\.|[^"\\])*")|\\.|(?<![^\s;|&()])#[^\n]*|(^|[\s;|&()])-[a-z](?=\/)|(?<![<>])&(?=\/|file:)/gis;
+  /(^|[\s;|&()])?('[^']*'|"(?:\\.|[^"\\])*")|\\.|(?<![^\s;|&()])#[^\n]*|(^|[\s;|&()])-[a-z0-9]*[a-z](?=\/)|(?<![<>])&(?=\/|file:)/gis;
 
 function evidence({ data }) {
   const exactPaths = [];
@@ -140,7 +140,7 @@ function evidence({ data }) {
   const addShellCommand = (command) => {
     if (typeof command !== "string" || !/[&-]/.test(command)) return;
     const separated = command.replace(shellToken, (token, beforeQuote, quoted, beforeOption) => {
-      if (beforeQuote !== undefined) return beforeQuote + quoted.replace(/^(['"])-[a-z](?=\/)/i, "$1");
+      if (beforeQuote !== undefined) return beforeQuote + quoted.replace(/^(['"])-[a-z0-9]*[a-z](?=\/)/i, "$1");
       if (beforeOption !== undefined) return beforeOption + " ";
       return token === "&" ? " " : token;
     });
