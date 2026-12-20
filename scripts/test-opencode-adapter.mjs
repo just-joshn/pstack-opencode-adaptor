@@ -262,6 +262,11 @@ const mixedEffortCases = [
       [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
     ],
   ),
+  ...["sap-ai-core/responses-fixture", "sap-ai-core/foundation-fixture"].flatMap((model) => [
+    [{ model: `${model}#max` }, { issue: cap }],
+    [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
+    [{ model: `${model}#opaque`, target: "high", efforts: { opaque: "low" } }, { issue: confirmEffort }],
+  ]),
   [{ model: "sap-ai-core/gpt-6.1-sol#responses" }, {}],
   [
     { model: "sap-ai-core/gpt-6.1-sol#responses", target: "high", efforts: { responses: "high" } },
@@ -631,6 +636,30 @@ async function fixture(name, plugin, agents = {}) {
           "sap-ai-core": {
             settings: { apiKey: "fixture" },
             models: {
+              "responses-fixture": {
+                modelID: "gpt-6.1-sol",
+                settings: { api: "responses", responses: { reasoningSummary: "detailed" } },
+                variants: [
+                  {
+                    id: "max",
+                    settings: { responses: { reasoningEffort: "max" }, modelParams: { reasoning_effort: "low" } },
+                  },
+                  { id: "high", settings: { responses: { reasoningEffort: "high" } } },
+                  { id: "opaque", settings: { responses: { reasoningEffort: "custom" } } },
+                ],
+              },
+              "foundation-fixture": {
+                modelID: "gpt-6.1-sol",
+                settings: { api: "foundation-models" },
+                variants: [
+                  { id: "max", settings: { modelParams: { reasoning_effort: "max" } } },
+                  { id: "high", settings: { modelParams: { reasoning_effort: "high", temperature: 0.5 } } },
+                  {
+                    id: "opaque",
+                    settings: { modelParams: { reasoning_effort: "low", thinking_budget: 32000 } },
+                  },
+                ],
+              },
               "gpt-6.1-sol": {
                 body: {
                   config: { modules: { prompt_templating: { model: { params: { reasoning_effort: "high" } } } } },
