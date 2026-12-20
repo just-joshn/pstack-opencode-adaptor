@@ -136,6 +136,71 @@ function cloudflareRoute(model: Model) {
   return compatibleChat
 }
 
+function sapEffort(modelID: string, settings: Fields): EffortEvidence {
+  if (
+    (settings.api !== undefined && settings.api !== "orchestration") ||
+    settings.orchestrationConfigRef !== undefined
+  )
+    return { known: -1, uncertain: true }
+  const params = record(settings.modelParams)
+  if (!params) return { known: -1, uncertain: settings.modelParams !== undefined }
+
+  const sampling = [
+    "temperature",
+    "topP",
+    "top_p",
+    "maxTokens",
+    "max_completion_tokens",
+    "n",
+    "frequencyPenalty",
+    "frequency_penalty",
+    "presencePenalty",
+    "presence_penalty",
+    "parallel_tool_calls",
+    "stop",
+    "seed",
+    "stream_options",
+  ]
+  if (modelID.startsWith("gpt-")) return nestedEffort(-1, params, "reasoning_effort", ...sampling)
+  if (modelID.startsWith("gemini-")) {
+    const { known, uncertain } = nestedEffort(
+      -1,
+      params.thinkingConfig,
+      "thinkingLevel",
+      "includeThoughts",
+    )
+    return {
+      known,
+      uncertain:
+        uncertain ||
+        Object.keys(params).some((key) => key !== "thinkingConfig" && !sampling.includes(key)),
+    }
+  }
+  if (modelID.startsWith("anthropic--claude-")) {
+    const fields = record(params.additionalModelRequestFields)
+    const thinking = record(fields?.thinking)
+    const { known, uncertain } = nestedEffort(-1, fields?.output_config, "effort", "format")
+    return {
+      known,
+      uncertain:
+        uncertain ||
+        Object.keys(params).some(
+          (key) => key !== "additionalModelRequestFields" && !sampling.includes(key),
+        ) ||
+        (params.additionalModelRequestFields !== undefined && !fields) ||
+        Object.keys(fields ?? {}).some(
+          (key) => !["output_config", "thinking", "top_k", "anthropic_beta"].includes(key),
+        ) ||
+        (fields?.thinking !== undefined &&
+          (thinking?.type !== "adaptive" ||
+            Object.keys(thinking).some(
+              (key) => !["type", "display", "block_binding"].includes(key),
+            ))),
+    }
+  }
+  return { known: -1, uncertain: true }
+}
+
 function effortEvidence(model: Model, variant?: Model["variants"][number]): EffortEvidence {
   const body = merge(model.body, variant?.body)
   const settings = merge(model.settings, variant?.settings)
@@ -147,6 +212,9 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       settings.gateway !== undefined ||
       Object.hasOwn(body, "providerOptions"))
   const route = gateway ?? cloudflareRoute(model) ?? model.package
+  if (route === "aisdk:@jerome-benoit/sap-ai-provider-v2" && model.providerID === "sap-ai-core") {
+    return sapEffort(model.modelID, settings)
+  }
   switch (route) {
     case deepseek:
     case alibaba:
