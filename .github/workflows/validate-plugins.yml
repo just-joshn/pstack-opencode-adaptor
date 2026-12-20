@@ -58,7 +58,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci --prefix harness/pstack/opencode
-      - run: npm exec --yes --package=@opencode/cli@latest -- node --test scripts/test-opencode-adapter.mjs
+      - run: npm exec --yes --package=@opencode/cli@latest -- npm run test:adapter
       - name: Test Statechart CLI on Node 26
         if: matrix.node == 26
         run: |
