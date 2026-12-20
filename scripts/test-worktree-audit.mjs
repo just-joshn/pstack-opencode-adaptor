@@ -336,6 +336,37 @@ test("a literal path mention must start at the worktree path, not inside another
   }
 });
 
+test("bare ampersands delimit paths in recorded shell commands", () => {
+  const fx = fixture();
+  const file = join(fx.wt, "a.txt");
+  const tool = (command) => ({
+    type: "assistant",
+    content: [{ type: "tool", name: "shell", state: { status: "completed", input: { command } } }],
+  });
+  const shell = (command) => ({ type: "shell", status: "exited", command });
+  const cases = [
+    [tool, `true&&${file}`, true],
+    [tool, `true&${file}`, true],
+    [shell, `true&&${file}`, true],
+    [tool, `true && ${file}`, true],
+    [tool, `echo "foreign&${file}"`, false],
+    [tool, `echo 'foreign&&${file}'`, false],
+    [tool, `echo foreign\\&${file}`, false],
+    [tool, `true # ignore&&${file}`, false],
+  ];
+  const matches = cases.map(([entry, command]) => {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+      ses_main: { messages: [entry(command)] },
+    });
+    const row = audit(fx);
+    return [command, row.SESSION, row.BUCKET];
+  });
+  assert.deepEqual(
+    matches,
+    cases.map(([, command, named]) => [command, ...(named ? ["ses_main", "verify-recent-chat"] : ["-", "safe"])]),
+  );
+});
+
 test("a path mention counts for the checkout it names, not a sibling sharing its prefix", () => {
   for (const [mention, named] of [
     ["${beta}.", ["beta"]],
@@ -400,6 +431,22 @@ const transcript = {
   messages: (uri) => ({ type: "user", text: "Review", files: [attached(uri)] }),
   inbox: (uri) => ({ type: "user", payload: { text: "Review", files: [attached(uri)] }, delivery: "steer" }),
 };
+
+test("ampersands in prose and attachment URLs stay literal", () => {
+  const fx = fixture();
+  const alias = join(fx.dir, "alias&copy");
+  symlinkSync(fx.wt, alias);
+  const uri = pathToFileURL(join(alias, "a.txt")).href;
+  for (const [message, bucket] of [
+    [{ type: "user", text: `Review ${fx.dir}/foreign&${fx.wt}/a.txt` }, "safe"],
+    [{ type: "user", text: `Review https://example.invalid/?ref=foreign&${uri}` }, "safe"],
+    [{ type: "user", text: `Review ${uri}` }, "verify-recent-chat"],
+    [transcript.messages(`${uri}?start=1&end=2`), "verify-recent-chat"],
+  ]) {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: [message] } });
+    assert.equal(audit(fx).BUCKET, bucket, JSON.stringify(message));
+  }
+});
 
 test("a file URL attachment marks its worktree recent however the path is encoded", () => {
   for (const name of ["wt 1", "ünï", "h#sh", "pc%20t", "pl+us", "back\\slash"]) {
