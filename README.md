@@ -4,7 +4,7 @@ This repository packages [Lauren Tan's pstack](https://github.com/cursor/plugins
 
 ## Install
 
-Requires OpenCode 2.5.1 or compatible V2 release.
+Requires the latest OpenCode V2 release.
 
 ```sh
 opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode'
@@ -12,15 +12,48 @@ opencode plugin add 'github:just-joshn/pstack-opencode-adaptor#main::path:harnes
 
 A `#main` entry checks for updates on startup and every 24 hours, installs newer versions automatically, and reloads the plugin.
 
-The plugin ID is `pstack`. To disable it by ID, add `"-pstack"` to `plugins` in `opencode.json(c)`.
+### Check that pstack is ready
+
+The first request for a directory starts plugin activation. Before that request, `opencode plugin list` can print `No plugins found` and `opencode plugin check` can print `No package plugins found` immediately after installation or restart. [OpenCode tracks this behavior upstream](https://github.com/anomalyco/opencode/issues/54654).
+
+Run the readiness check in the directory you plan to use:
+
+```sh
+node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"
+```
+
+The example uses the repository path. The installed package also includes `scripts/check-readiness.mjs`. Use `--server <url>` for a private server or `--timeout <ms>` to change the 30-second deadline.
+
+- `0`: pstack is active and the check found no independent reviewers in the config documents or Markdown agent directories. Other plugins can still have errors.
+- `1`: a reviewer needs repair, an agent file could not be verified, or the plugin is missing, failed, duplicated or timed out.
+- `2`: the CLI failed or returned an unexpected response.
+
+To inspect the plugin status directly, run `opencode api plugin.list --param "location[directory]=$PWD"`. A failed entry includes an `error` field.
+
+### Upgrade or disable safely
+
+**Before trusting a reviewer from an older setup, rerun `/pstack:setup-pstack`.** A native `agents["pstack/readonly/..."]` entry with just a model can still write when the plugin is disabled or fails to load. Updating the plugin alone cannot remove those independent agents. Check global and project configuration, including native agent files.
+
+Setup stores reviewers in the plugin's `options.readonlyAgents`. Without pstack those seats disappear. Setup plans require [native V2 agent and permission fields](https://opencode.ai/docs/agents/). If setup names an unsupported reviewer definition, put its settings under native `agents` before running repair.
+
+To move just the native reviewer entries in a config that declares the plugin, run this from the repository with the exact installed package string and actual config filename:
+
+```sh
+node harness/pstack/opencode/src/setup.mjs "$(opencode debug paths config)/opencode.jsonc" \
+  'github:just-joshn/pstack-opencode-adaptor#main::path:harness/pstack/opencode' --repair
+```
+
+Run the readiness check after repair on the same filesystem as the server. It checks the directories reported by OpenCode. If a Markdown agent defines `pstack/readonly` or one of its seats, rename the agent ID or move the file out of discovery. Check both its path and its frontmatter `name`. Repair leaves Markdown files untouched. Run readiness again before delegating or disabling pstack.
+
+The check reads YAML and JSON frontmatter. It stops if it cannot verify a file, even when OpenCode ignores that file. If the check reports `could not verify`, fix the named file or move it out of agent discovery. The check never evaluates JavaScript frontmatter.
+
+To disable the plugin, append `"-pstack"` to `plugins` in `opencode.json(c)`. A later `"pstack"` or `"*"` enables it again. Independently configured writers remain available.
 
 ## Use pstack
 
-1. Run `/pstack:setup-pstack` to choose models and reasoning effort for each role. It records models on native OpenCode agents and keeps the ordered role mapping in `<config>/rules/pstack-models.md`.
+1. Run `/pstack:setup-pstack` with Node 22.18 or later to choose models and reasoning effort. Setup keeps the ordered role mapping in `<config>/rules/pstack-models.md`. Arena runners need write access. Interrogate reviewers must write and run reproductions. Use separate read-only seats for Arena cross-judges.
 2. Start a task with `/pstack:poteto-mode <task>` or `@poteto-mode <task>`.
 3. Run `/pstack:poteto-help` for guidance on workflows and setup.
-
-If your pstack model rule still lists model references, rerun setup to move those choices to native agent settings.
 
 Prefer `/pstack:<id>` for bundled commands. Bare aliases are best effort and can be disabled with the `bareAliases` plugin option. Use `@<id>` to select the effective skill for that ID. pstack provides `pstack/poteto-agent`, `pstack/comment-sicko`, `pstack/readonly`, and `pstack/bootstrap`.
 
@@ -36,10 +69,13 @@ Install the repository tools and the plugin dependencies, then run the checks:
 npm ci
 npm ci --prefix harness/pstack/opencode
 npm run check
-npm run test:adapter
+npm exec --yes --package=@opencode/cli@latest -- npm run test:adapter
+npm run test:helpers
 npm run test:skills
 ```
 
-`npm run test:adapter` requires OpenCode on `PATH` and starts an isolated server with fixture configuration.
+The adapter suite starts an isolated server with a loopback model provider. Run it with the latest OpenCode V2 release as shown above. `npm run test:helpers` requires Git, Bash and `jq`.
+
+To check Sharpen against a live model, run `PSTACK_SHARPEN_MODEL='provider/model#variant' node --test scripts/test-sharpen.mjs` with a model you have configured. This optional test uses your OpenCode data directory for authentication and session history. It sends two prompts about a temporary cart module and may incur provider charges.
 
 `npm run check` checks formatting with Oxfmt, runs type-aware linting with Oxlint, and type-checks the plugin with TypeScript. Run `npm run format` to apply formatting. The checks cover repository-owned code and skip the bundled upstream skills. The [Oxc editor integrations](https://oxc.rs/docs/guide/usage/linter/editors.html) read the same configuration from the repository root.

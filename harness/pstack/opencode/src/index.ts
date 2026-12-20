@@ -1,21 +1,22 @@
 import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import { type Agent, Plugin, Skill } from "@opencode/plugin"
+import { type Agent, Model, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
+import { ignoresResourceCase, wildcard, windows } from "./permissions.mjs"
+import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
 
 const root = new URL("../", import.meta.url)
 const adapter = fileURLToPath(new URL("docs/harness/opencode.md", root))
 const worker = fileURLToPath(new URL("skills/poteto-mode/worker.md", root))
 const bootstrap = "pstack/bootstrap"
-const readonlyAgent = "pstack/readonly"
 const denyAll = { action: "*", resource: "*", effect: "deny" } as const
-const readonlyActions = ["read", "glob", "grep"]
-const seatID = /^(pstack\/[^/]+)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/
+const readonlyActions = ["read", "glob", "grep", "external_directory"]
 
 type AgentProfile = {
   description: string
-  system: string
+  system?: string
+  instructions?: string
   permissions?: Agent.Info["permissions"]
 }
 
@@ -71,11 +72,14 @@ export default Plugin.define({
   id: "pstack",
   async setup(ctx) {
     await registerModelPlan(ctx)
-    const [skills, poteto, reviewer] = await Promise.all([
+    const [skills, poteto, reviewer, workerRules] = await Promise.all([
       readSkills(),
       readMarkdown(new URL("agents/poteto-agent.md", root)),
       readMarkdown(new URL("agents/comment-sicko.md", root)),
+      readFile(worker, "utf8"),
     ])
+    if (!workerRules.trim()) throw new Error(`${worker}: expected worker rules`)
+    const readonlyRules = `The bundled worker.md follows. This satisfies any kickoff instruction to read it. Do not open the file.\n\n${workerRules}`
 
     await ctx.skill.transform((editor) => {
       for (const skill of skills) {
@@ -92,7 +96,7 @@ export default Plugin.define({
         "pstack/poteto-agent",
         {
           description: poteto.description,
-          system: `Read ${worker} before anything else.\nRead ${adapter} before applying pstack instructions.\n\n${poteto.content}`,
+          instructions: `Read ${worker} before anything else.\nRead ${adapter} before applying pstack instructions.\n\n${poteto.content}`,
         },
       ],
       ["pstack/comment-sicko", { description: reviewer.description, system: reviewer.content }],
@@ -134,34 +138,49 @@ export default Plugin.define({
       const match = seatID.exec(id)
       if (!match) continue
       const [, profile, seat] = match
-      if (profile === bootstrap) continue
       const template = profiles.get(profile)
       if (!template) continue
       profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
     }
-    const missingSeat = (id: string) => {
-      const match = seatID.exec(id)
-      return match !== null && match[1] !== bootstrap && profiles.has(match[1]) && !profiles.has(id)
-    }
+    const missingSeat = (id: string) => seatID.test(id) && !profiles.has(id)
+    const isReadOnly = (agent: string | undefined) =>
+      agent !== undefined && isReviewer(agent) && profiles.has(agent)
     const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
       if (agent === bootstrap) return false
-      const readOnly =
-        agent === readonlyAgent || (agent?.startsWith(`${readonlyAgent}/`) && profiles.has(agent))
       return (
-        !readOnly ||
+        !isReadOnly(agent) ||
         readonlyActions.includes(action) ||
         (action === "skill" &&
           resources.length > 0 &&
           resources.every((id) => skillIDs.includes(id)))
       )
     }
+    const reviewers = decodeReviewers(ctx.options.readonlyAgents ?? {})
+    const ownRules = new Map<string, Agent.Info["permissions"]>(
+      Object.entries(reviewers).flatMap(([id, settings]) =>
+        isReadOnly(id) && settings.permissions ? [[id, settings.permissions.map(expandHome)]] : [],
+      ),
+    )
     await ctx.agent.transform((editor) => {
       for (const [id, profile] of profiles) {
+        const settings = isReadOnly(id) ? reviewers[id] : undefined
+        if (settings?.disabled) continue
         editor.update(id, (agent) => {
-          agent.mode = "subagent"
-          agent.description = profile.description
-          agent.system = profile.system
+          agent.mode = settings?.mode === "all" ? "all" : "subagent"
+          agent.description = settings?.description ?? profile.description
+          const system = settings?.system ?? profile.system
+          if (system !== undefined) agent.system = system
           if (profile.permissions) agent.permissions.push(...profile.permissions)
+          if (!settings) return
+          if (settings.model) {
+            const { providerID, model, variant } = settings.model
+            agent.model = Model.Ref.make({ providerID, id: model, variant })
+          }
+          if (settings.hidden !== undefined) agent.hidden = settings.hidden
+          if (settings.steps) agent.steps = settings.steps
+          if (settings.color) agent.color = settings.color
+          if (settings.request) Object.assign(agent.request, settings.request)
+          agent.permissions.push(...(ownRules.get(id) ?? []))
         })
       }
     })
@@ -169,6 +188,12 @@ export default Plugin.define({
       const unregistered = missingSeat(event.agent)
       for (const tool of Object.keys(event.tools)) {
         if (unregistered || !permits(event.agent, tool, skillIDs)) delete event.tools[tool]
+      }
+      const instructions =
+        profiles.get(event.agent)?.instructions ??
+        (isReadOnly(event.agent) ? readonlyRules : undefined)
+      if (instructions) {
+        event.messages.unshift({ role: "system", content: [{ type: "text", text: instructions }] })
       }
     })
     await ctx.permission.hook("evaluate", async (event) => {
@@ -180,20 +205,46 @@ export default Plugin.define({
         event.message = `Add ${unregistered} to options.roleSeats on the effective pstack plugin entry.`
         return
       }
+      // OpenCode appends global rules after this plugin's agent rules, and session rules after both.
+      // Restore a native agent's order so a reviewer's own rules come after the global ones.
+      const own = agent ? ownRules.get(agent) : undefined
+      if (own && event.effect !== "deny" && event.resources.length) {
+        const { permissions = [] } = await ctx.session.get({ sessionID: event.sessionID })
+        const rules = [...own, ...permissions].filter((rule) =>
+          wildcard(rule.action, event.action, windows),
+        )
+        const effects = event.resources.map((resource) => {
+          const ignoreCase = ignoresResourceCase(
+            event.action,
+            resource,
+            ctx.location.workspaceID !== undefined,
+          )
+          return (
+            rules.filter((rule) => wildcard(rule.resource, resource, ignoreCase)).at(-1)?.effect ??
+            event.effect
+          )
+        })
+        event.effect = effects.includes("deny") ? "deny" : effects.includes("ask") ? "ask" : "allow"
+      }
       if (!permits(agent, event.action, event.resources)) event.effect = "deny"
     })
 
-    const bareAliases = ctx.options.bareAliases !== false
-    const existing = new Set(
-      bareAliases ? (await ctx.command.list()).data.map(({ name }) => name) : [],
-    )
+    const { bareAliases = true } = ctx.options
+    const warning =
+      typeof bareAliases === "boolean"
+        ? ""
+        : ". pstack options.bareAliases must be a boolean. Bare aliases are off."
+    const existing =
+      bareAliases === true
+        ? new Set((await ctx.command.list()).data.map(({ name }) => name))
+        : undefined
     await ctx.command.transform((editor) => {
       for (const { id } of skills) {
-        const names = bareAliases && !existing.has(id) ? [`pstack:${id}`, id] : [`pstack:${id}`]
+        const names = existing && !existing.has(id) ? [`pstack:${id}`, id] : [`pstack:${id}`]
         for (const name of names) {
           editor.add({
             name,
-            description: `Run the ${id} skill`,
+            description: `Run the ${id} skill${warning}`,
             execute: async ({ sessionID, prompt, delivery }) => {
               const attachments = prompt.skills ?? []
               await ctx.session.prompt({

@@ -4,6 +4,7 @@
     "lib": ["ES2022"],
     "module": "NodeNext",
     "allowImportingTsExtensions": true,
+    "allowJs": true,
     "types": ["node"],
     "strict": true,
     "verbatimModuleSyntax": true,

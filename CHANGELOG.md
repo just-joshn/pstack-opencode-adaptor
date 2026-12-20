@@ -1,5 +1,46 @@
 # Changelog
 
+## [4.2.0] - 2026-12-18
+
+### Added
+
+- Run `node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"` to check plugin activation and find independent reviewers in OpenCode config and Markdown agent files.
+- Rerun `/pstack:setup-pstack` to move native read-only reviewers to `options.readonlyAgents`. The [upgrade guide](README.md#upgrade-or-disable-safely) explains how to use `--repair` without changing role choices and how to resolve conflicting definitions.
+
+### Changed
+
+- Setup checks the supplied config and local Markdown agents for primary-only agents, one-step limits and blanket permission denials. Every role needs to read and to reach an absolute path outside the project. Code workers and Arena runners also need edit access. Interrogate reviewers also need shell access for local commands. Use `pstack/readonly/<seat>` for Arena cross-judges.
+- `/pstack:sharpen` keeps the upstream four steps, checks project context before rewriting a request and leaves unconfirmed requirements open.
+- The cleanup playbook removes a `wip:N` or `untracked:N` worktree with `--force` only after you approve it and the reviewed file list is unchanged.
+- The plugin depends on `@opencode/plugin` and `@opencode/schema` at `latest`, as the [plugin guide](https://opencode.ai/docs/build/plugins/#parts) shows, so a new install or update resolves the current SDK. `effect` stays at the exact version those packages use. pstack supports the latest OpenCode V2 release only, and CI tests the adapter against it.
+- `pstack/readonly` and its seats can read outside the project, so an Arena judge can read candidates in another worktree or a temp folder. Edits, shell, Code Mode and delegation stay denied, `.env` reads still ask, and an `external_directory` deny in your rules still applies. Setup refuses a judge that your rules keep out of every outside directory.
+- Overnight playbooks use OpenCode automation for a heartbeat or an event watch, including direct tools when Code Mode is unavailable. Skill-authoring playbooks use native `SKILL.md` files and check discovery in the live catalog.
+
+### Fixed
+
+- Read-only workers receive their instructions before the task on first and resumed requests, including when they have a custom prompt. A missing or blank `worker.md` stops plugin activation.
+- Poteto writers keep their bundled instructions when a native `system` prompt is configured. OpenCode sends both on each model step without changing saved conversation history.
+- Setup preserves `{env:...}` and `{file:...}` references, respects plugin enablement order, and catches blanket permission denials such as `?*` and `*?`. Invalid `bareAliases` values leave bare commands off and produce a warning.
+- The worktree audit checks paginated session results, prioritizes running turns, and follows symlink paths after a subdirectory rename. Missing evidence prompts verification before cleanup.
+- Setup checks that permissions and `tool.use` policies leave a common resource available. It matches local `plugin.use` policies by absolute path and merges Markdown settings by agent ID, including frontmatter `name` overrides.
+- Setup accepts an unset `{env:...}` value, writes through a symlinked config and keeps the file mode.
+- The worktree audit checks messages and queued prompts within the main checkout's OpenCode project. It resolves structured attachments and past or queued session moves, including symlinked locations. It recognizes standalone `@` path mentions and paths attached to individual or grouped short shell options, as well as compact pipes and ampersands. The audit recovers the newest historical match when no newer session already proves the result.
+- Statechart reports errors thrown by custom views on Node 26.
+- A reviewer whose model is an unset `{env:...}` value no longer stops the plugin from loading after setup moves it. The plugin skips reviewer settings that do not decode, as OpenCode skips such a native agent. Setup still refuses settings that are invalid for another reason, and refuses a role whose only model is an unset placeholder.
+- A reviewer moved to `options.readonlyAgents` keeps its `~` and `$HOME` path rules. Setup expands those prefixes in `read`, `edit` and `external_directory` rules before it checks a role, as OpenCode does.
+- Setup resolves `{env:...}` and `{file:...}` in agent IDs, so role checks apply to an agent named through a substitution. It also reads and rewrites a config that starts with a byte order mark.
+- The worktree audit marks a clean idle worktree with a closed PR `safe`, as upstream does. It also matches a worktree path written as a `file:` URL in a message or queued prompt, whatever the percent-encoding, including a URL that reaches the worktree through a symlink or sits inside backticks or brackets. A path followed by closing punctuation or an ellipsis still counts. A mention of a sibling whose name extends the worktree's, such as `beta copy` beside `beta`, counts for the sibling only, as upstream's does, including when the mention is a percent-encoded `file:` URL.
+- A reviewer moved to `options.readonlyAgents` keeps its own `permissions` as the last word over global rules, as a native agent does. A global `deny` still beats a reviewer `allow`.
+- Setup refuses an `{env:...}` or `{file:...}` key on a path it edits: the top-level `agents`, `instructions` and `plugins` keys, the pstack entry's `options`, `roleSeats` and `readonlyAgents`, and an agent ID it moves or gives a model, with that agent's `model` and `mode`. It also refuses a model that a local Markdown agent file for the same seat overrides.
+- Setup requires one directory outside the project that a role can both enter and read. Allowances for different directories no longer pass, and neither does a rule only a non-canonical path such as `//*` or `/./*` could match. An ordinary denylist of secret files beside one allowed folder is checked in a fraction of a second.
+- Setup accepts a folder allowlist filtered by both a file denylist and a Markdown-only tool policy when an allowed Markdown file can still be read.
+- Model planning rejects a known effort above `xhigh` even when keeping the current budget. It reads the effort sent by the selected request protocol after merging model and variant options, including explicit gateway packages, GitLab Duo and the SAP AI Core orchestration, Responses and Foundation Chat routes. Mixed fields no longer hide a known above-cap choice.
+- Setup reads Markdown agent files with any case of the `.md` extension. Setup and the readiness check read frontmatter that OpenCode recovers from, such as a description with an unquoted colon.
+- Setup accepts any agent ID that fits on a role line and keeps a seat's `mode: "all"`. A reviewer whose `options.readonlyAgents` settings say `all` registers as `all` with the same read-only limits.
+- Setup treats an agent such as `pstack/custom` as an independent native agent. Only IDs under `pstack/poteto-agent/`, `pstack/comment-sicko/` and `pstack/readonly/` are seats.
+- Setup reads native Markdown agent settings and expanded `{ providerID, model, variant }` references. A definition after `disabled: true` starts fresh. Setup names legacy inputs that affect a selected role and stops before it writes anything.
+- Setup and read-only reviewer permission checks honor OpenCode's platform-specific case matching for paths.
+
 ## [4.1.0] - 2026-12-17
 
 ### Added

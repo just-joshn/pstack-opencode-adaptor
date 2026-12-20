@@ -6,6 +6,7 @@
     "!harness/pstack/opencode/",
     "harness/pstack/opencode/*",
     "!harness/pstack/opencode/src/",
+    "!harness/pstack/opencode/scripts/",
     "!harness/pstack/opencode/package.json",
     "!harness/pstack/opencode/tsconfig.json"
   ],

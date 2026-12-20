@@ -41,3 +41,26 @@ jobs:
 
       - name: Test pstack skill scripts
         run: npm run test:skills
+
+      - name: Test readiness and worktree audit
+        run: npm run test:helpers
+
+  adapter:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --prefix harness/pstack/opencode
+      - run: npm exec --yes --package=@opencode/cli@latest -- npm run test:adapter
+      - name: Test Statechart CLI on Node 26
+        if: matrix.node == 26
+        run: |
+          npm ci
+          node --test harness/pstack/opencode/skills/statechart/scripts/test/cli.test.ts
