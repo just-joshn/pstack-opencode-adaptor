@@ -117,16 +117,41 @@ const explicitGatewayRoutes = {
 };
 const nativeEffortAliases = {
   "openai-compatible-responses": "reasoningEffort",
+  alibaba: "reasoningEffort",
+  "alibaba/messages": "effort",
+  "alibaba/responses": "reasoningEffort",
+  "amazon-bedrock/mantle": "reasoningEffort",
   "amazon-bedrock/mantle/chat": "reasoningEffort",
   "amazon-bedrock/mantle/messages": "effort",
   azure: "reasoningEffort",
   "azure/chat": "reasoningEffort",
   "azure/messages": "effort",
   "azure/responses": "reasoningEffort",
+  "cloudflare-ai-gateway": "reasoningEffort",
+  "digitalocean/responses": "reasoningEffort",
+  "google-vertex-messages": "effort",
   "google-vertex/chat": "reasoningEffort",
+  "google-vertex/mistral": "reasoningEffort",
   "google-vertex/responses": "reasoningEffort",
   "google-vertex/messages": "effort",
+  meta: "reasoningEffort",
+  "meta/chat": "reasoningEffort",
+  "meta/messages": "effort",
+  "meta/responses": "reasoningEffort",
+  minimax: "effort",
+  "minimax/chat": "reasoningEffort",
+  "minimax/messages": "effort",
+  "minimax/responses": "reasoningEffort",
+  moonshot: "reasoningEffort",
+  "moonshot/messages": "effort",
+  "moonshot/responses": "reasoningEffort",
+  opencode: "reasoningEffort",
   "openrouter/responses": "reasoningEffort",
+  "venice/responses": "reasoningEffort",
+  zai: "reasoningEffort",
+  "zai-coding-plan": "reasoningEffort",
+  "zai-coding-plan/messages": "effort",
+  "zai-coding-plan/responses": "reasoningEffort",
 };
 const azureResponsesAliases = ["azure", "azure/responses"];
 const vertexThinkingAliases = ["google-vertex", "google-vertex/gemini", "google-vertex/interactions"];
@@ -196,6 +221,16 @@ const mixedEffortCases = [
       [{ model: `${model}#max`, target: "xhigh" }, { model: `${model}#xhigh` }],
     ];
   }),
+  ...["messages", "responses"].flatMap((route) => {
+    const model = `fixture-cloudflare-ai-gateway/${route}`;
+    return [
+      [{ model: `${model}#max` }, { issue: cap }],
+      [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
+    ];
+  }),
+  [{ model: "fixture-venice/worker#nested" }, { issue: cap }],
+  [{ model: "fixture-venice/worker#override", target: "high" }, {}],
+  [{ model: "fixture-venice/worker#toggle", target: "high" }, { issue: confirmEffort }],
   ...azureResponsesAliases.map((route) => [
     { model: `fixture-${route.replaceAll("/", "-")}/worker#persistent`, target: "xhigh" },
     { issue: confirmEffort },
@@ -662,7 +697,11 @@ async function fixture(name, plugin, agents = {}) {
                 models: {
                   worker: {
                     variants: [
-                      ...["xhigh", "max"].map((id) => ({ id, settings: { [setting]: id } })),
+                      ...["xhigh", "max"].map((id) => ({
+                        id,
+                        settings:
+                          setting === "effort" ? { effort: id, thinking: { type: "adaptive" } } : { [setting]: id },
+                      })),
                       ...(azureResponsesAliases.includes(route)
                         ? [
                             {
@@ -676,6 +715,21 @@ async function fixture(name, plugin, agents = {}) {
                         : []),
                     ],
                   },
+                  ...(route === "cloudflare-ai-gateway"
+                    ? {
+                        messages: {
+                          modelID: "anthropic/claude-fixture",
+                          variants: ["high", "max"].map((id) => ({
+                            id,
+                            settings: { effort: id, thinking: { type: "adaptive" } },
+                          })),
+                        },
+                        responses: {
+                          modelID: "openai/gpt-fixture",
+                          variants: ["high", "max"].map((id) => ({ id, settings: { reasoningEffort: id } })),
+                        },
+                      }
+                    : {}),
                 },
               },
             ]),
@@ -722,6 +776,19 @@ async function fixture(name, plugin, agents = {}) {
                 variants: [
                   { id: "overlay", body: { additionalModelRequestFields: { reasoning: { effort: "xhigh" } } } },
                   { id: "clear", body: { additionalModelRequestFields: null } },
+                ],
+              },
+            },
+          },
+          "fixture-venice": {
+            package: "@opencode/ai/providers/venice",
+            settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "fixture" },
+            models: {
+              worker: {
+                variants: [
+                  { id: "nested", settings: { reasoning: { effort: "max" } } },
+                  { id: "override", settings: { reasoning: { effort: "max" }, reasoningEffort: "high" } },
+                  { id: "toggle", settings: { reasoning: { effort: "high", enabled: true } } },
                 ],
               },
             },
