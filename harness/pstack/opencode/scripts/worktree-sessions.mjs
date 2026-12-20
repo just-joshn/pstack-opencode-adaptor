@@ -49,7 +49,7 @@ function note(tree, found) {
 }
 
 const tokenStart = /(?:^|[\s"'`([{<>=:;,!?*“‘|]|(?<!\\)(?:\\\\)*\\[bfnrt])/;
-const pathStart = new RegExp(`(?<=${tokenStart.source}(?:file://)?)`, "iy");
+const pathStart = new RegExp(`(?<=${tokenStart.source}(?:@|file://)?)`, "iy");
 const fileURL = new RegExp(String.raw`(?<=${tokenStart.source})file:[^\s"\\|]+`, "gi");
 function mentions(text, tree) {
   return [tree.path, tree.real].some((path) => {
@@ -131,14 +131,19 @@ function resolvesInto(path, tree) {
   }
 }
 
-const shellToken = /'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<![^\s;|&()])#[^\n]*|(?<![<>])&(?=\/|file:)/gis;
+const shellToken =
+  /(^|[\s;|&()])?('[^']*'|"(?:\\.|[^"\\])*")|\\.|(?<![^\s;|&()])#[^\n]*|(^|[\s;|&()])-[a-z](?=\/)|(?<![<>])&(?=\/|file:)/gis;
 
 function evidence({ data }) {
   const exactPaths = [];
   const shellCommands = [];
   const addShellCommand = (command) => {
-    if (typeof command !== "string" || !command.includes("&")) return;
-    const separated = command.replace(shellToken, (token) => (token === "&" ? " " : token));
+    if (typeof command !== "string" || !/[&-]/.test(command)) return;
+    const separated = command.replace(shellToken, (token, beforeQuote, quoted, beforeOption) => {
+      if (beforeQuote !== undefined) return beforeQuote + quoted.replace(/^(['"])-[a-z](?=\/)/i, "$1");
+      if (beforeOption !== undefined) return beforeOption + " ";
+      return token === "&" ? " " : token;
+    });
     if (separated !== command) shellCommands.push(separated);
   };
   const addDirectory = (location) => {
