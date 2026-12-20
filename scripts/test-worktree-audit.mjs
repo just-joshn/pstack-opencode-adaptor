@@ -367,6 +367,56 @@ test("bare ampersands delimit paths in recorded shell commands", () => {
   );
 });
 
+test("attached short options name paths only at word starts in recorded shell commands", () => {
+  const fx = fixture();
+  const dir = join(fx.wt, "dir with spaces");
+  const cases = [
+    [{ type: "shell", command: `tar -cf - -C${fx.wt} a.txt` }, true],
+    [{ type: "shell", command: `tar -cf - -C ${fx.wt} a.txt` }, true],
+    [{ type: "shell", command: `tar -cf - -C"${dir}" a.txt` }, true],
+    [{ type: "shell", command: `tar -cf - "-C${dir}" a.txt` }, true],
+    [{ type: "shell", command: `tar -cf - '-C${dir}' a.txt` }, true],
+    [{ type: "shell", command: `true&&tar -cf - -C${fx.wt} a.txt` }, true],
+    [
+      {
+        type: "assistant",
+        content: [{ type: "tool", name: "shell", state: { input: { command: `cc -I${fx.wt} a.c` } } }],
+      },
+      true,
+    ],
+    [{ type: "user", text: `Review how tar -C${fx.wt} would run` }, false],
+    [{ type: "shell", command: `cat ${fx.dir}/foreign/-C${fx.wt}/a.txt` }, false],
+    [{ type: "shell", command: `printf '%s' "foreign -C${fx.wt}"` }, false],
+    [{ type: "shell", command: `printf '%s' foreign\\ -C${fx.wt}` }, false],
+    [{ type: "shell", command: `true # ignore -C${fx.wt}` }, false],
+    [{ type: "shell", command: `tar -cf - -C${fx.wt}-other a.txt` }, false],
+  ];
+  const matches = cases.map(([message]) => {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), { ses_main: { messages: [message] } });
+    return audit(fx).BUCKET;
+  });
+  assert.deepEqual(
+    matches,
+    cases.map(([, named]) => (named ? "verify-recent-chat" : "safe")),
+  );
+});
+
+test("an @ path mention in queued text needs a real token start", () => {
+  const fx = fixture();
+  for (const [text, bucket] of [
+    [`Review @${fx.wt}/a.txt`, "verify-recent-chat"],
+    [`Review @${fx.wt}-other/a.txt`, "safe"],
+    [`Review ${fx.dir}/foreign@${fx.wt}/a.txt`, "safe"],
+    [`Review https://example.invalid/@${fx.wt}/a.txt`, "safe"],
+    [`Review @${fx.dir}/foreign${fx.wt}/a.txt`, "safe"],
+  ]) {
+    stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+      ses_main: { inbox: [{ type: "user", payload: { text } }] },
+    });
+    assert.equal(audit(fx).BUCKET, bucket, text);
+  }
+});
+
 test("a path mention counts for the checkout it names, not a sibling sharing its prefix", () => {
   for (const [mention, named] of [
     ["${beta}.", ["beta"]],
