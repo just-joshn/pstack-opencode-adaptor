@@ -256,6 +256,28 @@ const mixedEffortCases = [
     ];
   }),
   ...nativeHighModels.map((model) => [{ model, target: "high" }, { model: `${model}#high` }]),
+  ...["sap-ai-core/gpt-6.1-sol", "sap-ai-core/anthropic--claude-4.8-opus", "sap-ai-core/gemini-3.8-flash"].flatMap(
+    (model) => [
+      [{ model: `${model}#max` }, { issue: cap }],
+      [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
+    ],
+  ),
+  [{ model: "sap-ai-core/gpt-6.1-sol#responses" }, {}],
+  [
+    { model: "sap-ai-core/gpt-6.1-sol#responses", target: "high", efforts: { responses: "high" } },
+    { issue: confirmEffort },
+  ],
+  [{ model: "sap-ai-core/gpt-6.1-sol#managed" }, {}],
+  [
+    { model: "sap-ai-core/gpt-6.1-sol#managed", target: "high", efforts: { managed: "high" } },
+    { issue: confirmEffort },
+  ],
+  [
+    { model: "sap-ai-core/gemini-3.8-flash#tokens", target: "high", efforts: { tokens: "high" } },
+    { issue: confirmEffort },
+  ],
+  [{ model: "sap-fixture/gpt-6.1-sol#max" }, {}],
+  [{ model: "sap-fixture/gpt-6.1-sol#max", target: "high" }, { issue: confirmEffort }],
   [{ model: "fixture-bedrock/routed#overlay", target: "xhigh" }, { model: "fixture-bedrock/routed#overlay" }],
   [{ model: "fixture-bedrock/routed#clear", target: "xhigh" }, { issue: confirmEffort }],
   [{ model: "fixture-vercel/messages" }, { issue: cap }],
@@ -603,6 +625,38 @@ async function fixture(name, plugin, agents = {}) {
                 settings: { effort: "max" },
                 body: { thinking: { type: "enabled", budget_tokens: 1200 } },
                 variants: [{ id: "generated" }, { id: "cleared", body: { output_config: null } }],
+              },
+            },
+          },
+          "sap-ai-core": {
+            settings: { apiKey: "fixture" },
+            models: {
+              "gpt-6.1-sol": {
+                body: {
+                  config: { modules: { prompt_templating: { model: { params: { reasoning_effort: "high" } } } } },
+                },
+                variants: [
+                  { id: "responses", settings: { api: "responses", modelParams: { reasoning_effort: "max" } } },
+                  {
+                    id: "managed",
+                    settings: { orchestrationConfigRef: { id: "managed" }, modelParams: { reasoning_effort: "max" } },
+                  },
+                ],
+              },
+              "gemini-3.8-flash": {
+                variants: [
+                  { id: "max", settings: { modelParams: { thinkingConfig: { thinkingLevel: "max" } } } },
+                  { id: "tokens", settings: { modelParams: { thinkingConfig: { thinkingBudget: 32000 } } } },
+                ],
+              },
+            },
+          },
+          "sap-fixture": {
+            canonical: "sap-ai-core",
+            settings: { apiKey: "fixture" },
+            models: {
+              "gpt-6.1-sol": {
+                variants: [{ id: "max", settings: { modelParams: { reasoning_effort: "max" } } }],
               },
             },
           },
