@@ -16,7 +16,10 @@ const rank = (effort: unknown) => knownEfforts.findIndex((level) => effort === l
 const compatibleResponses = "@opencode/ai/providers/openai-compatible/responses"
 const compatibleChat = "@opencode/ai/providers/openai-compatible"
 const anthropicMessages = "@opencode/ai/providers/anthropic"
+const openAIResponses = "@opencode/ai/providers/openai/responses"
 const deepseek = "@opencode/ai/providers/deepseek"
+const alibaba = "@opencode/ai/providers/alibaba"
+const venice = "@opencode/ai/providers/venice"
 const vercelGateway = "@opencode/ai/providers/vercel-ai-gateway"
 type Fields = Record<string, unknown>
 type EffortEvidence = { known: number; uncertain: boolean }
@@ -112,38 +115,67 @@ function bedrockEffort(modelID: string, settings: Fields, body: Fields): EffortE
   }
 }
 
+function vercelRoute(model: Model) {
+  switch (model.package) {
+    case `${vercelGateway}/chat`:
+      return compatibleChat
+    case `${vercelGateway}/messages`:
+      return anthropicMessages
+    case `${vercelGateway}/responses`:
+      return compatibleResponses
+    case vercelGateway:
+      if (/^(openai\/gpt-|spacexai\/grok-)/.test(model.modelID)) return compatibleResponses
+      return model.modelID.startsWith("meta/muse-") ? compatibleChat : anthropicMessages
+  }
+}
+
+function cloudflareRoute(model: Model) {
+  if (model.package !== "@opencode/ai/providers/cloudflare-ai-gateway") return
+  if (model.modelID.startsWith("openai/")) return openAIResponses
+  if (model.modelID.startsWith("anthropic/")) return anthropicMessages
+  return compatibleChat
+}
+
 function effortEvidence(model: Model, variant?: Model["variants"][number]): EffortEvidence {
   const body = merge(model.body, variant?.body)
   const settings = merge(model.settings, variant?.settings)
-  const vercel = model.package === vercelGateway
+  const gateway = vercelRoute(model)
+  const vercel = gateway !== undefined
   const providerOptions =
     vercel &&
     (settings.upstream !== undefined ||
       settings.gateway !== undefined ||
       Object.hasOwn(body, "providerOptions"))
-  const route = !vercel
-    ? model.package
-    : /^(openai\/gpt-|spacexai\/grok-)/.test(model.modelID)
-      ? compatibleResponses
-      : model.modelID.startsWith("meta/muse-")
-        ? compatibleChat
-        : anthropicMessages
+  const route = gateway ?? cloudflareRoute(model) ?? model.package
   switch (route) {
     case deepseek:
-    case "@opencode/ai/providers/alibaba/chat":
+    case alibaba:
+    case `${alibaba}/chat`:
     case "@opencode/ai/providers/amazon-bedrock/mantle/chat":
     case "@opencode/ai/providers/azure/chat":
+    case "@opencode/ai/providers/baseten":
     case "@opencode/ai/providers/cerebras":
+    case "@opencode/ai/providers/cloudflare-workers-ai":
     case "@opencode/ai/providers/cohere/chat":
+    case "@opencode/ai/providers/deepinfra":
+    case "@opencode/ai/providers/digitalocean":
     case "@opencode/ai/providers/fireworks":
     case "@opencode/ai/providers/google-vertex/chat":
+    case "@opencode/ai/providers/google-vertex/mistral":
     case "@opencode/ai/providers/groq":
+    case "@opencode/ai/providers/meta/chat":
+    case "@opencode/ai/providers/minimax/chat":
     case "@opencode/ai/providers/mistral":
+    case "@opencode/ai/providers/moonshot":
     case "@opencode/ai/providers/moonshot/chat":
     case compatibleChat:
     case "@opencode/ai/providers/openai/chat":
+    case "@opencode/ai/providers/opencode":
     case "@opencode/ai/providers/togetherai":
-    case "@opencode/ai/providers/zai/chat": {
+    case "@opencode/ai/providers/zai":
+    case "@opencode/ai/providers/zai/chat":
+    case "@opencode/ai/providers/zai-coding-plan":
+    case "@opencode/ai/providers/zai-coding-plan/chat": {
       const raw = Object.hasOwn(body, "reasoning_effort")
       const effort = raw ? body.reasoning_effort : settings.reasoningEffort
       let known = rank(effort)
@@ -163,7 +195,7 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
           uncertainThinking = true
         }
       }
-      if (model.package === "@opencode/ai/providers/alibaba/chat") {
+      if (route === alibaba || route === `${alibaba}/chat`) {
         uncertainThinking ||=
           Object.hasOwn(body, "thinking_budget") || settings.thinkingBudget !== undefined
       }
@@ -178,24 +210,44 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       }
     }
     case "@opencode/ai/providers/openai":
-    case "@opencode/ai/providers/openai/responses":
+    case openAIResponses:
     case "@opencode/ai/providers/openai-compatible-responses":
+    case `${alibaba}/responses`:
+    case "@opencode/ai/providers/amazon-bedrock/mantle":
     case "@opencode/ai/providers/amazon-bedrock/mantle/responses":
     case "@opencode/ai/providers/azure":
     case "@opencode/ai/providers/azure/responses":
+    case "@opencode/ai/providers/digitalocean/responses":
     case "@opencode/ai/providers/google-vertex/responses":
+    case "@opencode/ai/providers/meta":
+    case "@opencode/ai/providers/meta/responses":
+    case "@opencode/ai/providers/minimax/responses":
+    case "@opencode/ai/providers/moonshot/responses":
+    case "@opencode/ai/providers/openrouter/responses":
+    case venice:
+    case `${venice}/responses`:
     case "@opencode/ai/providers/xai":
+    case "@opencode/ai/providers/zai-coding-plan/responses":
     case compatibleResponses: {
       const native =
         route === "@opencode/ai/providers/openai" ||
-        route === "@opencode/ai/providers/openai/responses" ||
+        route === openAIResponses ||
         route === "@opencode/ai/providers/azure" ||
         route === "@opencode/ai/providers/azure/responses"
       const persistent = native && record(settings.experimental)?.persistentReasoning !== undefined
       const generated = persistent ? -1 : rank(settings.reasoningEffort)
+      const reasoning =
+        route === venice
+          ? merge(
+              {
+                reasoning: merge(record(settings.reasoning), { effort: settings.reasoningEffort }),
+              },
+              { reasoning: body.reasoning },
+            ).reasoning
+          : body.reasoning
       const { known, uncertain } = native
-        ? nestedEffort(generated, body.reasoning, "effort", "summary", "mode", "context")
-        : nestedEffort(generated, body.reasoning, "effort", "summary")
+        ? nestedEffort(generated, reasoning, "effort", "summary", "mode", "context")
+        : nestedEffort(generated, reasoning, "effort", "summary")
       return {
         known,
         uncertain:
@@ -207,10 +259,17 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       }
     }
     case anthropicMessages:
+    case `${alibaba}/messages`:
     case "@opencode/ai/providers/amazon-bedrock/mantle/messages":
     case "@opencode/ai/providers/anthropic-compatible":
     case "@opencode/ai/providers/azure/messages":
-    case "@opencode/ai/providers/google-vertex/messages": {
+    case "@opencode/ai/providers/google-vertex-messages":
+    case "@opencode/ai/providers/google-vertex/messages":
+    case "@opencode/ai/providers/meta/messages":
+    case "@opencode/ai/providers/minimax":
+    case "@opencode/ai/providers/minimax/messages":
+    case "@opencode/ai/providers/moonshot/messages":
+    case "@opencode/ai/providers/zai-coding-plan/messages": {
       const outputConfig = record(settings.output_config ?? settings.outputConfig)
       const gatewayEffort = vercel ? settings.reasoningEffort : undefined
       const thinking =
@@ -253,12 +312,15 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
         { reasoning: body.reasoning },
       ).reasoning
       const { known, uncertain } = nestedEffort(-1, reasoning, "effort", "exclude")
+      const flat = Object.hasOwn(body, "reasoning_effort")
+        ? body.reasoning_effort
+        : settings.reasoningEffort
+      const flatRank = rank(flat)
       return {
-        known,
+        known: Math.max(known, flatRank),
         uncertain:
           uncertain ||
-          Object.hasOwn(body, "reasoning_effort") ||
-          settings.reasoningEffort !== undefined ||
+          (flat !== undefined && (flatRank < 0 || known >= 0)) ||
           settings.reasoning_effort !== undefined,
       }
     }
