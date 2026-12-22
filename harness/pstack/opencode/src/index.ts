@@ -184,14 +184,20 @@ export default Plugin.define({
         })
       }
     })
-    await ctx.session.hook("context", (event) => {
+    await ctx.session.hook("context", async (event) => {
       const unregistered = missingSeat(event.agent)
       for (const tool of Object.keys(event.tools)) {
         if (unregistered || !permits(event.agent, tool, skillIDs)) delete event.tools[tool]
       }
-      const instructions =
-        profiles.get(event.agent)?.instructions ??
-        (isReadOnly(event.agent) ? readonlyRules : undefined)
+      let instructions = profiles.get(event.agent)?.instructions
+      if (instructions) {
+        const skill = (await ctx.skill.list()).data.find(({ id }) => id === "poteto-mode")
+        if (skill) {
+          instructions += `\n\nIf your parent gave no path for the \`poteto-mode\` \`SKILL.md\`, read ${skill.path} instead of searching \`~/.cursor/plugins/\`.`
+        }
+      } else if (isReadOnly(event.agent)) {
+        instructions = readonlyRules
+      }
       if (instructions) {
         event.messages.unshift({ role: "system", content: [{ type: "text", text: instructions }] })
       }

@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.2.1] - 2026-12-22
+
+### Fixed
+
+- Poteto writers find the poteto-mode `SKILL.md` when the parent's prompt gives no path. Their instructions now include the path of the effective skill, including a project or user override, so they do not search `~/.cursor/plugins/`, which OpenCode does not use. A path in the parent's prompt still takes precedence.
+
 ## [4.2.0] - 2026-12-18
 
 ### Added
