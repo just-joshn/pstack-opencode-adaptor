@@ -3116,10 +3116,11 @@ test("delegated writers receive pstack instructions once with or without a nativ
       [customWriter]: { model, system },
     },
   );
-  const { api, session } = await location("writer-instructions");
+  const { api, session, directory } = await location("writer-instructions");
   const requirements = [
     "Read the `poteto-mode` skill's `SKILL.md` in full before doing any work, including its inline Principles index.",
     `Read ${fileURLToPath(new URL("docs/harness/opencode.md", pkg))} before applying pstack instructions.`,
+    `If your parent gave no path for the \`poteto-mode\` \`SKILL.md\`, read ${join(directory, ".opencode", "skills", "poteto-mode", "SKILL.md")} instead of searching \`~/.cursor/plugins/\`.`,
   ];
   for (const agent of [defaultWriter, customWriter]) {
     const { id } = await session("build", { model: { providerID: "fixture", id: "reader" }, title: "Writer probe" });
@@ -3157,6 +3158,7 @@ test("Claude Agent receives writer instructions without changing the saved promp
   const requirements = [
     "Read the `poteto-mode` skill's `SKILL.md` in full before doing any work, including its inline Principles index.",
     `Read ${fileURLToPath(new URL("docs/harness/opencode.md", pkg))} before applying pstack instructions.`,
+    `If your parent gave no path for the \`poteto-mode\` \`SKILL.md\`, read ${fileURLToPath(new URL("skills/poteto-mode/SKILL.md", pkg))} instead of searching \`~/.cursor/plugins/\`.`,
   ];
   await writeFile(
     join(directory, "opencode.json"),
