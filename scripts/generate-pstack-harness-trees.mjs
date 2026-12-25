@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -28,7 +29,8 @@ const OVERNIGHT_WAKES = `${ADAPTER}#overnight-wakes`;
 const GUIDE = "docs/guide";
 // OpenCode V2 loads plugins through package.json exports rather than plugin.json manifests.
 const MANIFESTS = [];
-const COMMAND = "node scripts/generate-pstack-harness-trees.mjs";
+const SCRIPT = "scripts/generate-pstack-harness-trees.mjs";
+const COMMAND = `node ${SCRIPT}`;
 const GITHUB = "https://github.com/cursor/plugins";
 const LINK = /\]\(([^)\s]+)\)/g;
 // Describe the OpenCode harness tree without Claude Code wording.
@@ -41,11 +43,15 @@ Cursor uses \`pstack/\` directly, and OpenCode installs \`${TREE}/\`. The tree l
 After editing the generator or hand-written files, run \`${COMMAND}\` from the repository root and commit the result.
 `;
 
-const OVERRIDES = [
-  "skills/poteto-mode/scripts/worktree-audit.sh",
-  "skills/poteto-mode/playbooks/worktree-cleanup.md",
-  "skills/sharpen/SKILL.md",
-];
+// Hand-written replacements for upstream files, with the SHA-256 of the upstream version each one was ported from.
+const OVERRIDES = new Map([
+  ["skills/poteto-mode/scripts/worktree-audit.sh", "06be04b38346ded24ce761d373726f98cd9b9737f20ec98214e88b5f08f521b8"],
+  [
+    "skills/poteto-mode/playbooks/worktree-cleanup.md",
+    "2d4d3dcc9e4ddff4770c5f2a254c7915e6bbed968861cfa0c3c45bd04f99b3a5",
+  ],
+  ["skills/sharpen/SKILL.md", "aac4f8e6a1ffd70e3763314db37d3c2eb0cfea08bc63e98907aca6dae0343031"],
+]);
 
 // List every hand-written file in harness/pstack/opencode/ so the generator reads them in place and never rewrites them.
 const HAND_WRITTEN = [
@@ -65,7 +71,7 @@ const HAND_WRITTEN = [
   "skills/control-cli/SKILL.md",
   "skills/control-ui/SKILL.md",
   "skills/verify-this/SKILL.md",
-  ...OVERRIDES,
+  ...OVERRIDES.keys(),
 ];
 const HAND_WRITTEN_SET = new Set(HAND_WRITTEN);
 
@@ -467,223 +473,244 @@ function rewriteAgentFrontmatter(text) {
 
 // Download upstream /pstack/ from cursor/plugins main into a temporary sparse checkout without storing upstream in this repo.
 const TMP = mkdtempSync(join(tmpdir(), "pstack-upstream-"));
-try {
-  execFileSync("git", ["-C", TMP, "init", "-q"]);
-  execFileSync("git", ["-C", TMP, "remote", "add", "origin", `${GITHUB}.git`]);
-  execFileSync("git", ["-C", TMP, "sparse-checkout", "init", "--cone"]);
-  execFileSync("git", ["-C", TMP, "sparse-checkout", "set", "pstack"]);
-  execFileSync("git", ["-C", TMP, "fetch", "-q", "--depth=1", "--filter=blob:none", "origin", "main"]);
-  execFileSync("git", ["-C", TMP, "checkout", "-q", "FETCH_HEAD"]);
+process.once("exit", () => rmSync(TMP, { recursive: true, force: true }));
 
-  const PSTACK = join(TMP, "pstack");
-  const SKILLS = join(PSTACK, "skills");
-  const TREE_DIR = join(OUT, TREE);
+execFileSync("git", ["-C", TMP, "init", "-q"]);
+execFileSync("git", ["-C", TMP, "remote", "add", "origin", `${GITHUB}.git`]);
+execFileSync("git", ["-C", TMP, "sparse-checkout", "init", "--cone"]);
+execFileSync("git", ["-C", TMP, "sparse-checkout", "set", "pstack"]);
+execFileSync("git", ["-C", TMP, "fetch", "-q", "--depth=1", "--filter=blob:none", "origin", "main"]);
+execFileSync("git", ["-C", TMP, "checkout", "-q", "FETCH_HEAD"]);
 
+const PSTACK = join(TMP, "pstack");
+const SKILLS = join(PSTACK, "skills");
+const TREE_DIR = join(OUT, TREE);
+
+for (const rel of HAND_WRITTEN) {
+  const override = OVERRIDES.has(rel);
+  const upstream = existsSync(join(PSTACK, rel));
+  if (override && !upstream) {
+    console.log(`FAIL upstream pstack/${rel} is gone; remove its OpenCode override`);
+    process.exit(1);
+  }
+  if (override) {
+    const hash = createHash("sha256")
+      .update(readFileSync(join(PSTACK, rel)))
+      .digest("hex");
+    if (hash !== OVERRIDES.get(rel)) {
+      console.log(
+        `FAIL upstream pstack/${rel} changed. Port the change to harness/pstack/${TREE}/${rel}, then set its hash in OVERRIDES to ${hash}`,
+      );
+      process.exit(1);
+    }
+  }
+  if (!override && upstream) {
+    console.log(`FAIL upstream pstack/${rel} conflicts with hand-written file`);
+    process.exit(1);
+  }
+  if (!existsSync(join(TREE_DIR, rel))) {
+    console.log(`FAIL missing hand-written file harness/pstack/${TREE}/${rel}`);
+    process.exit(1);
+  }
+}
+
+for (const rel of [ADAPTER, ...OVERRIDES.keys()]) {
+  mkdirSync(dirname(join(PSTACK, rel)), { recursive: true });
+  copyFileSync(join(TREE_DIR, rel), join(PSTACK, rel));
+}
+
+const skills = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
+
+function classify(skill) {
+  const dir = join(SKILLS, skill);
+  const others = skills.filter((name) => name !== skill).join("|");
+  const route = new RegExp(`the \\*\\*(?<bold>${others})\\*\\* skill|\`/(?<command>${others})\``, "g");
+  const linksToSkill = (line, name) => line.includes(`(../${name}/`);
+  const namesBareSkill = (line) =>
+    [...line.matchAll(route)].some(({ groups }) => !linksToSkill(line, groups.bold ?? groups.command));
+  const usesCursorNames = new Set();
+  for (const path of walk(dir).filter((path) => path.endsWith(".md"))) {
+    const text = readFileSync(path, "utf8");
+    for (const term of TERMS) if (term.re.test(text)) usesCursorNames.add(term.key);
+    if (text.split("\n").some(namesBareSkill)) usesCursorNames.add(ROUTE_KEY);
+  }
+  const text = readFileSync(join(dir, "SKILL.md"), "utf8");
+  const wrap = usesCursorNames.size > 0 && /^# /m.test(text);
+  return { usesCursorNames, wrap };
+}
+
+const classes = new Map(skills.map((skill) => [skill, classify(skill)]));
+const problems = [];
+const users = new Map();
+for (const [skill, { usesCursorNames, wrap }] of classes) {
+  if (usesCursorNames.size > 0 && !wrap) problems.push(`skills/${skill}/SKILL.md uses Cursor names but has no H1`);
+  for (const key of usesCursorNames) users.set(key, [...(users.get(key) ?? []), skill]);
+  // OpenCode derives the skill ID from its folder name, so frontmatter `name` must match the folder name and kebab-case pattern.
+  const frontmatter = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  const name = frontmatter
+    .match(/^name:(.*)$/m)?.[1]
+    .trim()
+    .replace(/^(["'])(.*)\1$/, "$2");
+  if (name !== skill)
+    problems.push(`skills/${skill}/SKILL.md has name ${JSON.stringify(name ?? "")}, not its folder name ${skill}`);
+  if (!SKILL_NAME.test(skill) || skill.length > 64)
+    problems.push(`skills/${skill} is not lowercase words joined by hyphens, at most 64 characters`);
+}
+const adapter = readFileSync(join(PSTACK, ADAPTER), "utf8");
+for (const [key, using] of users) {
+  if (!adapter.includes(key)) problems.push(`OpenCode adapter has no row for ${key}, used by ${using.join(", ")}`);
+}
+for (const problem of problems) console.log(`FAIL ${problem}`);
+if (problems.length > 0) process.exit(1);
+
+// The pstack-relative path that a relative link in `from` points at, if that path exists.
+function resolve(from, href) {
+  const target = href.replace(/[#?].*/, "");
+  if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) return undefined;
+  const path = posix.join(posix.dirname(from), target).replace(/\/$/, "");
+  return existsSync(join(PSTACK, path)) ? path : undefined;
+}
+
+function has(files, path) {
+  return files.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`));
+}
+
+function render() {
+  // Skills read the adapter, the guide, and the README at runtime, so OpenCode never fetches them.
+  const copies = [
+    ...walk(SKILLS),
+    ...walk(join(PSTACK, "agents")),
+    ...walk(join(PSTACK, GUIDE)),
+    join(PSTACK, ADAPTER),
+    join(PSTACK, "README.md"),
+  ];
+  const files = new Map(copies.map((path) => [relative(PSTACK, path), file(path)]));
+  // Include hand-written files from harness/pstack/opencode/ in place without rewriting them.
   for (const rel of HAND_WRITTEN) {
-    const override = OVERRIDES.includes(rel);
-    const upstream = existsSync(join(PSTACK, rel));
-    if (override && !upstream) {
-      console.log(`FAIL upstream pstack/${rel} is gone; remove its OpenCode override`);
-      process.exit(1);
-    }
-    if (!override && upstream) {
-      console.log(`FAIL upstream pstack/${rel} conflicts with hand-written file`);
-      process.exit(1);
-    }
-    if (!existsSync(join(TREE_DIR, rel))) {
-      console.log(`FAIL missing hand-written file harness/pstack/${TREE}/${rel}`);
-      process.exit(1);
-    }
+    if (!files.has(rel)) files.set(rel, file(join(TREE_DIR, rel)));
   }
-
-  for (const rel of [ADAPTER, ...OVERRIDES]) {
-    mkdirSync(dirname(join(PSTACK, rel)), { recursive: true });
-    copyFileSync(join(TREE_DIR, rel), join(PSTACK, rel));
+  // Point skills that use Cursor names or cursor-team-kit at the OpenCode adapter.
+  const line =
+    `In OpenCode, read [the OpenCode adapter](../../${ADAPTER}) once per session before you follow this skill. ` +
+    "It maps the Cursor names in pstack skills to OpenCode.";
+  for (const [skill, { wrap }] of classes) {
+    const path = `skills/${skill}/SKILL.md`;
+    let text = filterSkillFrontmatter(files.get(path).bytes.toString("utf8"));
+    if (wrap) text = text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`);
+    files.get(path).bytes = Buffer.from(text);
   }
-
-  const skills = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
-
-  function classify(skill) {
-    const dir = join(SKILLS, skill);
-    const others = skills.filter((name) => name !== skill).join("|");
-    const route = new RegExp(`the \\*\\*(?<bold>${others})\\*\\* skill|\`/(?<command>${others})\``, "g");
-    const linksToSkill = (line, name) => line.includes(`(../${name}/`);
-    const namesBareSkill = (line) =>
-      [...line.matchAll(route)].some(({ groups }) => !linksToSkill(line, groups.bold ?? groups.command));
-    const usesCursorNames = new Set();
-    for (const path of walk(dir).filter((path) => path.endsWith(".md"))) {
-      const text = readFileSync(path, "utf8");
-      for (const term of TERMS) if (term.re.test(text)) usesCursorNames.add(term.key);
-      if (text.split("\n").some(namesBareSkill)) usesCursorNames.add(ROUTE_KEY);
-    }
-    const text = readFileSync(join(dir, "SKILL.md"), "utf8");
-    const wrap = usesCursorNames.size > 0 && /^# /m.test(text);
-    return { usesCursorNames, wrap };
-  }
-
-  const classes = new Map(skills.map((skill) => [skill, classify(skill)]));
-  const problems = [];
-  const users = new Map();
-  for (const [skill, { usesCursorNames, wrap }] of classes) {
-    if (usesCursorNames.size > 0 && !wrap) problems.push(`skills/${skill}/SKILL.md uses Cursor names but has no H1`);
-    for (const key of usesCursorNames) users.set(key, [...(users.get(key) ?? []), skill]);
-    // OpenCode derives the skill ID from its folder name, so frontmatter `name` must match the folder name and kebab-case pattern.
-    const frontmatter = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-    const name = frontmatter
-      .match(/^name:(.*)$/m)?.[1]
-      .trim()
-      .replace(/^(["'])(.*)\1$/, "$2");
-    if (name !== skill)
-      problems.push(`skills/${skill}/SKILL.md has name ${JSON.stringify(name ?? "")}, not its folder name ${skill}`);
-    if (!SKILL_NAME.test(skill) || skill.length > 64)
-      problems.push(`skills/${skill} is not lowercase words joined by hyphens, at most 64 characters`);
-  }
-  const adapter = readFileSync(join(PSTACK, ADAPTER), "utf8");
-  for (const [key, using] of users) {
-    if (!adapter.includes(key)) problems.push(`OpenCode adapter has no row for ${key}, used by ${using.join(", ")}`);
-  }
-  for (const problem of problems) console.log(`FAIL ${problem}`);
-  if (problems.length > 0) process.exit(1);
-
-  // The pstack-relative path that a relative link in `from` points at, if that path exists.
-  function resolve(from, href) {
-    const target = href.replace(/[#?].*/, "");
-    if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) return undefined;
-    const path = posix.join(posix.dirname(from), target).replace(/\/$/, "");
-    return existsSync(join(PSTACK, path)) ? path : undefined;
-  }
-
-  function has(files, path) {
-    return files.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`));
-  }
-
-  function render() {
-    // Skills read the adapter, the guide, and the README at runtime, so OpenCode never fetches them.
-    const copies = [
-      ...walk(SKILLS),
-      ...walk(join(PSTACK, "agents")),
-      ...walk(join(PSTACK, GUIDE)),
-      join(PSTACK, ADAPTER),
-      join(PSTACK, "README.md"),
-    ];
-    const files = new Map(copies.map((path) => [relative(PSTACK, path), file(path)]));
-    // Include hand-written files from harness/pstack/opencode/ in place without rewriting them.
-    for (const rel of HAND_WRITTEN) {
-      if (!files.has(rel)) files.set(rel, file(join(TREE_DIR, rel)));
-    }
-    // Point skills that use Cursor names or cursor-team-kit at the OpenCode adapter.
-    const line =
-      `In OpenCode, read [the OpenCode adapter](../../${ADAPTER}) once per session before you follow this skill. ` +
-      "It maps the Cursor names in pstack skills to OpenCode.";
-    for (const [skill, { wrap }] of classes) {
-      const path = `skills/${skill}/SKILL.md`;
-      let text = filterSkillFrontmatter(files.get(path).bytes.toString("utf8"));
-      if (wrap) text = text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`);
-      files.get(path).bytes = Buffer.from(text);
-    }
-    // Rewrite agent frontmatter for OpenCode subagents.
-    for (const [path, entry] of files) {
-      if (!path.startsWith("agents/") || !path.endsWith(".md")) continue;
-      entry.bytes = Buffer.from(rewriteAgentFrontmatter(entry.bytes.toString("utf8")));
-    }
-    for (const { path, find, replace } of INSTALL_REPLACEMENTS) {
-      const entry = files.get(path);
-      const text = entry?.bytes.toString("utf8") ?? "";
-      if (!text.includes(find)) {
-        console.log(`FAIL expected install passage not found in ${path}`);
-        process.exit(1);
-      }
-      entry.bytes = Buffer.from(text.replace(find, replace));
-    }
-    for (const { path, count, find, replace } of SOURCE_REPLACEMENTS) {
-      const entry = files.get(path);
-      const text = entry?.bytes.toString("utf8") ?? "";
-      if (text.split(find).length - 1 !== count) {
-        console.log(`FAIL expected ${count} upstream source passage(s) in ${path}: ${JSON.stringify(find)}`);
-        process.exit(1);
-      }
-      entry.bytes = Buffer.from(text.replaceAll(find, () => replace));
-    }
-    files.set("LICENSE", file(join(PSTACK, "LICENSE")));
-    for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
-    for (const [path, entry] of files) {
-      if (!path.endsWith(".md")) continue;
-      const before = entry.bytes;
-      const text = before.toString("utf8").replace(LINK, (link, href) => {
-        const target = resolve(path, href);
-        if (!target || target.split("/")[0] === ".." || has(files, target)) return link;
-        const kind = statSync(join(PSTACK, target)).isDirectory() ? "tree" : "blob";
-        return `](${GITHUB}/${kind}/main/pstack/${target}${href.slice(href.search(/[#?]|$/))})`;
-      });
-      const after = Buffer.from(text);
-      // Fail if link rewriting or any transform would alter a hand-written file.
-      if (HAND_WRITTEN_SET.has(path) && !after.equals(before)) {
-        console.log(`FAIL generator would modify hand-written file harness/pstack/${TREE}/${path}`);
-        process.exit(1);
-      }
-      entry.bytes = after;
-    }
-    // Verify no hand-written file differs from its on-disk content.
-    for (const rel of HAND_WRITTEN) {
-      const disk = file(join(TREE_DIR, rel));
-      const gen = files.get(rel);
-      if (!gen || !gen.bytes.equals(disk.bytes) || gen.executable !== disk.executable) {
-        console.log(`FAIL generator would modify hand-written file harness/pstack/${TREE}/${rel}`);
-        process.exit(1);
-      }
-    }
-    return files;
-  }
-
-  // OpenCode installs only the tree, so a relative link that works from pstack/ has to work inside the tree too.
-  // Links to pstack files that the tree leaves out already point at GitHub, so a failure here is a link that leaves pstack/.
-  const files = render();
-  const rendered = new Map([["README.md", { bytes: Buffer.from(README), executable: false }]]);
-  const dangling = [];
+  // Rewrite agent frontmatter for OpenCode subagents.
   for (const [path, entry] of files) {
-    rendered.set(`${TREE}/${path}`, entry);
-    if (!path.endsWith(".md")) continue;
-    for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
-      const target = resolve(path, href);
-      if (target && !has(files, target))
-        dangling.push(`harness/pstack/${TREE}/${path} links to ${href}, which is not in the tree`);
-    }
+    if (!path.startsWith("agents/") || !path.endsWith(".md")) continue;
+    entry.bytes = Buffer.from(rewriteAgentFrontmatter(entry.bytes.toString("utf8")));
   }
-  for (const link of dangling) console.log(`FAIL ${link}`);
-  if (dangling.length > 0) process.exit(1);
-
-  if (process.argv.includes("--check")) {
-    const onDisk = new Map(existsSync(OUT) ? walk(OUT).map((path) => [relative(OUT, path), file(path)]) : []);
-    /** @type {Set<string>} */
-    const paths = new Set([...rendered.keys(), ...onDisk.keys()]);
-    const drifted = [...paths].sort().filter((path) => {
-      const [want, have] = [rendered.get(path), onDisk.get(path)];
-      return !want || !have || !want.bytes.equals(have.bytes) || want.executable !== have.executable;
-    });
-    for (const path of drifted.slice(0, 20)) console.log(`harness/pstack/${path}`);
-    if (drifted.length > 0) {
-      console.log(`harness/pstack is out of date. Run \`${COMMAND}\` and commit the result.`);
+  for (const { path, find, replace } of INSTALL_REPLACEMENTS) {
+    const entry = files.get(path);
+    const text = entry?.bytes.toString("utf8") ?? "";
+    if (!text.includes(find)) {
+      console.log(`FAIL expected install passage not found in ${path}`);
       process.exit(1);
     }
-    console.log("harness/pstack is up to date.");
-  } else {
-    // Preserve hand-written files in place: delete only stale generated files and skip rewriting hand-written files.
-    const handWrittenRendered = new Set(HAND_WRITTEN.map((rel) => `${TREE}/${rel}`));
-    if (existsSync(OUT)) {
-      for (const path of walk(OUT)) {
-        const rel = relative(OUT, path);
-        if (!rendered.has(rel) && !handWrittenRendered.has(rel)) rmSync(path, { force: true });
-      }
-    }
-    for (const [path, { bytes, executable }] of rendered) {
-      if (handWrittenRendered.has(path)) continue;
-      mkdirSync(dirname(join(OUT, path)), { recursive: true });
-      writeFileSync(join(OUT, path), bytes);
-      chmodSync(join(OUT, path), executable ? 0o755 : 0o644);
-    }
-    const wrapped = [...classes.values()].filter(({ wrap }) => wrap).length;
-    console.log(`${skills.length} skills, ${wrapped} SKILL.md files with the adapter line`);
+    entry.bytes = Buffer.from(text.replace(find, replace));
   }
-} finally {
-  rmSync(TMP, { recursive: true, force: true });
+  for (const { path, count, find, replace } of SOURCE_REPLACEMENTS) {
+    const entry = files.get(path);
+    const text = entry?.bytes.toString("utf8") ?? "";
+    if (text.split(find).length - 1 !== count) {
+      console.log(`FAIL expected ${count} upstream source passage(s) in ${path}: ${JSON.stringify(find)}`);
+      process.exit(1);
+    }
+    entry.bytes = Buffer.from(text.replaceAll(find, () => replace));
+  }
+  files.set("LICENSE", file(join(PSTACK, "LICENSE")));
+  for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
+  for (const [path, entry] of files) {
+    if (!path.endsWith(".md")) continue;
+    const before = entry.bytes;
+    const text = before.toString("utf8").replace(LINK, (link, href) => {
+      const target = resolve(path, href);
+      if (!target || target.split("/")[0] === ".." || has(files, target)) return link;
+      const kind = statSync(join(PSTACK, target)).isDirectory() ? "tree" : "blob";
+      return `](${GITHUB}/${kind}/main/pstack/${target}${href.slice(href.search(/[#?]|$/))})`;
+    });
+    const after = Buffer.from(text);
+    // Fail if link rewriting or any transform would alter a hand-written file.
+    if (HAND_WRITTEN_SET.has(path) && !after.equals(before)) {
+      console.log(`FAIL generator would modify hand-written file harness/pstack/${TREE}/${path}`);
+      process.exit(1);
+    }
+    entry.bytes = after;
+  }
+  // Verify no hand-written file differs from its on-disk content.
+  for (const rel of HAND_WRITTEN) {
+    const disk = file(join(TREE_DIR, rel));
+    const gen = files.get(rel);
+    if (!gen || !gen.bytes.equals(disk.bytes) || gen.executable !== disk.executable) {
+      console.log(`FAIL generator would modify hand-written file harness/pstack/${TREE}/${rel}`);
+      process.exit(1);
+    }
+  }
+  return files;
+}
+
+// OpenCode installs only the tree, so a relative link that works from pstack/ has to work inside the tree too.
+// Links to pstack files that the tree leaves out already point at GitHub, so a failure here is a link that leaves pstack/.
+const files = render();
+const rendered = new Map([["README.md", { bytes: Buffer.from(README), executable: false }]]);
+const dangling = [];
+for (const [path, entry] of files) {
+  rendered.set(`${TREE}/${path}`, entry);
+  if (!path.endsWith(".md")) continue;
+  for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
+    const target = resolve(path, href);
+    if (target && !has(files, target))
+      dangling.push(`harness/pstack/${TREE}/${path} links to ${href}, which is not in the tree`);
+  }
+}
+for (const link of dangling) console.log(`FAIL ${link}`);
+if (dangling.length > 0) process.exit(1);
+
+const onDisk = new Map(existsSync(OUT) ? walk(OUT).map((path) => [relative(OUT, path), file(path)]) : []);
+const extra = [...onDisk.keys()].filter((path) => !rendered.has(path));
+if (extra.length > 0) {
+  const flags = ["--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored"];
+  const unsaved = execFileSync("git", ["--literal-pathspecs", "-C", OUT, "status", ...flags, "--", ...extra], {
+    encoding: "utf8",
+  });
+  const lines = unsaved.split("\0").filter(Boolean);
+  const paths = new Set(lines.map((line) => line.slice(3)));
+  for (const path of paths)
+    console.log(`FAIL ${path} has unsaved work and is not in HAND_WRITTEN. List it in ${SCRIPT}, or delete it.`);
+  if (paths.size > 0) process.exit(1);
+}
+
+if (process.argv.includes("--check")) {
+  /** @type {Set<string>} */
+  const paths = new Set([...rendered.keys(), ...onDisk.keys()]);
+  const drifted = [...paths].sort().filter((path) => {
+    const [want, have] = [rendered.get(path), onDisk.get(path)];
+    return !want || !have || !want.bytes.equals(have.bytes) || want.executable !== have.executable;
+  });
+  for (const path of drifted.slice(0, 20)) console.log(`harness/pstack/${path}`);
+  if (drifted.length > 0) {
+    console.log(
+      `harness/pstack differs from what ${SCRIPT} generates from live upstream.
+If you edited a file above, \`${COMMAND}\` would discard the edit. Make it in SOURCE_REPLACEMENTS, or list a new file in HAND_WRITTEN.
+If you did not, upstream changed. Run \`${COMMAND}\` and commit the result.`,
+    );
+    process.exit(1);
+  }
+  console.log("harness/pstack is up to date.");
+} else {
+  // Preserve hand-written files in place: delete only stale generated files and skip rewriting hand-written files.
+  const handWrittenRendered = new Set(HAND_WRITTEN.map((rel) => `${TREE}/${rel}`));
+  for (const rel of onDisk.keys()) if (!rendered.has(rel)) rmSync(join(OUT, rel), { force: true });
+  for (const [path, { bytes, executable }] of rendered) {
+    if (handWrittenRendered.has(path)) continue;
+    mkdirSync(dirname(join(OUT, path)), { recursive: true });
+    writeFileSync(join(OUT, path), bytes);
+    chmodSync(join(OUT, path), executable ? 0o755 : 0o644);
+  }
+  const wrapped = [...classes.values()].filter(({ wrap }) => wrap).length;
+  console.log(`${skills.length} skills, ${wrapped} SKILL.md files with the adapter line`);
 }

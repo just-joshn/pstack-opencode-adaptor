@@ -76,6 +76,8 @@ npm run test:skills
 
 The adapter suite starts an isolated server with a loopback model provider. Run it with the latest OpenCode V2 release as shown above. `npm run test:helpers` requires Git, Bash and `jq`.
 
+`npm run verify` installs the plugin into an isolated OpenCode and drives it through the TUI and CLI with a scripted model. It also requires `opencode` and `tmux`. Run `node scripts/verify.mjs` to see the commands for exploring by hand.
+
 To check Sharpen against a live model, run `PSTACK_SHARPEN_MODEL='provider/model#variant' node --test scripts/test-sharpen.mjs` with a model you have configured. This optional test uses your OpenCode data directory for authentication and session history. It sends two prompts about a temporary cart module and may incur provider charges.
 
 `npm run check` checks formatting with Oxfmt, runs type-aware linting with Oxlint, and type-checks the plugin with TypeScript. Run `npm run format` to apply formatting. The checks cover repository-owned code and skip the bundled upstream skills. The [Oxc editor integrations](https://oxc.rs/docs/guide/usage/linter/editors.html) read the same configuration from the repository root.
