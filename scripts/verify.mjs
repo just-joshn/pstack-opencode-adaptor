@@ -392,19 +392,17 @@ function sh(path, name, script) {
   process.exitCode = status ?? 1;
 }
 
+function runTmux(run, ...options) {
+  return spawnSync("tmux", ["-L", basename(run.root), "-f", "/dev/null", ...options], {
+    env: environment(run),
+    encoding: "utf8",
+  });
+}
+
 async function tui(path, action, ...rest) {
   const run = open(path);
-  const env = environment(run);
   const tmux = (...options) => {
-    const { status, stdout, stderr, error } = spawnSync(
-      "tmux",
-      ["-L", basename(run.root), "-f", "/dev/null", ...options],
-      {
-        cwd: env.PROJECT,
-        env,
-        encoding: "utf8",
-      },
-    );
+    const { status, stdout, stderr, error } = runTmux(run, ...options);
     if (status !== 0) fail(`tmux ${options[0]} failed: ${error?.message ?? stderr.trim()}`);
     return stdout;
   };
@@ -418,7 +416,8 @@ async function tui(path, action, ...rest) {
     }
   };
   if (action === "start") {
-    tmux("new-session", "-d", "-s", "tui", "-x", "180", "-y", "50", "opencode .");
+    const project = join(run.work, "project");
+    tmux("new-session", "-d", "-s", "tui", "-c", project, "-x", "180", "-y", "50", "opencode .");
     await waitFor(/Ask anything/);
   } else if (action === "type" && rest.length === 1) tmux("send-keys", "-t", "tui", "-l", rest[0]);
   else if (action === "key" && rest.length) tmux("send-keys", "-t", "tui", ...rest);
@@ -453,7 +452,7 @@ async function stop(path) {
 }
 
 async function end(run) {
-  spawnSync("tmux", ["-L", basename(run.root), "kill-server"]);
+  runTmux(run, "kill-server");
   if (owned(run)) {
     process.kill(run.pid, "SIGTERM");
     for (let i = 0; i < 100 && owned(run); i++) await delay(100);
