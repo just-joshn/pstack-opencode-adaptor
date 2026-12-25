@@ -21,6 +21,10 @@ const deepseek = "@opencode/ai/providers/deepseek"
 const alibaba = "@opencode/ai/providers/alibaba"
 const venice = "@opencode/ai/providers/venice"
 const vercelGateway = "@opencode/ai/providers/vercel-ai-gateway"
+const sapPackages = [
+  "aisdk:@jerome-benoit/sap-ai-provider",
+  "aisdk:@jerome-benoit/sap-ai-provider-v2",
+]
 type Fields = Record<string, unknown>
 type EffortEvidence = { known: number; uncertain: boolean }
 
@@ -221,7 +225,7 @@ function effortEvidence(model: Model, variant?: Model["variants"][number]): Effo
       settings.gateway !== undefined ||
       Object.hasOwn(body, "providerOptions"))
   const route = gateway ?? cloudflareRoute(model) ?? model.package
-  if (route === "aisdk:@jerome-benoit/sap-ai-provider-v2" && model.providerID === "sap-ai-core") {
+  if (route && sapPackages.includes(route) && model.providerID === "sap-ai-core") {
     return sapEffort(model.modelID, settings)
   }
   switch (route) {

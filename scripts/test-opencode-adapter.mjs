@@ -161,6 +161,7 @@ const nativeHighModels = [
   "groq/qwen/qwen3.8-27b",
   "cohere/north-mini-code-1.0",
 ];
+const sapPackages = ["sap-ai-provider", "sap-ai-provider-v2"];
 const mixedEffortCases = [
   [{ model: "fixture/body-ceiling#mixed" }, { issue: cap }],
   [{ model: "fixture/body-ceiling-generated#mixed" }, { issue: cap }],
@@ -256,12 +257,15 @@ const mixedEffortCases = [
     ];
   }),
   ...nativeHighModels.map((model) => [{ model, target: "high" }, { model: `${model}#high` }]),
-  ...["sap-ai-core/gpt-6.1-sol", "sap-ai-core/anthropic--claude-4.8-opus", "sap-ai-core/gemini-3.8-flash"].flatMap(
-    (model) => [
-      [{ model: `${model}#max` }, { issue: cap }],
-      [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
-    ],
-  ),
+  ...[
+    "sap-ai-core/gpt-6.1-sol",
+    "sap-ai-core/anthropic--claude-4.8-opus",
+    "sap-ai-core/gemini-3.8-flash",
+    ...sapPackages.map((name) => `sap-ai-core/${name}`),
+  ].flatMap((model) => [
+    [{ model: `${model}#max` }, { issue: cap }],
+    [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
+  ]),
   ...["sap-ai-core/responses-fixture", "sap-ai-core/foundation-fixture"].flatMap((model) => [
     [{ model: `${model}#max` }, { issue: cap }],
     [{ model: `${model}#max`, target: "high" }, { model: `${model}#high` }],
@@ -636,6 +640,19 @@ async function fixture(name, plugin, agents = {}) {
           "sap-ai-core": {
             settings: { apiKey: "fixture" },
             models: {
+              ...Object.fromEntries(
+                sapPackages.map((name) => [
+                  name,
+                  {
+                    modelID: "gpt-6.1-sol",
+                    package: `aisdk:@jerome-benoit/${name}`,
+                    variants: ["high", "max"].map((id) => ({
+                      id,
+                      settings: { modelParams: { reasoning_effort: id } },
+                    })),
+                  },
+                ]),
+              ),
               "responses-fixture": {
                 modelID: "gpt-6.1-sol",
                 settings: { api: "responses", responses: { reasoningSummary: "detailed" } },

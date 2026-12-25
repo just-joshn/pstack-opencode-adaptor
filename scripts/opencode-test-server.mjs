@@ -20,6 +20,8 @@ export async function startOpenCode(root, { cwd = root, dataHome, claudePath, ti
       GIT_CONFIG_NOSYSTEM: "1",
       OPENCODE_CLAUDE_PATH: claudePath,
       OPENCODE_DISABLE_FREE_MODELS: "1",
+      // OpenCode replaces its bundled catalog with models.dev shortly after startup, so results would depend on timing.
+      OPENCODE_DISABLE_MODELS_FETCH: dataHome ? undefined : "1",
       OPENCODE_PASSWORD: password,
     },
     stdio: ["ignore", "pipe", "inherit"],
