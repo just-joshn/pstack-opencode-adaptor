@@ -1,0 +1,19 @@
+{
+  "budget": "small",
+  "roles": {
+    "feature, refactoring": ["pstack/poteto-agent/main"],
+    "bug-fix": ["pstack/poteto-agent/main"],
+    "perf-issue": ["auto"],
+    "hillclimb": ["inherit-parent"],
+    "judgment and prose": ["auto"],
+    "arena runners": ["pstack/poteto-agent/main", "pstack/poteto-agent/other"],
+    "arena cross-judge pool": ["pstack/readonly/judge"],
+    "swarm workers": ["pstack/poteto-agent/main"],
+    "interrogate reviewers": ["pstack/poteto-agent/other"]
+  },
+  "models": {
+    "pstack/poteto-agent/main": "fixture/reasoner#medium",
+    "pstack/poteto-agent/other": "fixture/scripted",
+    "pstack/readonly/judge": "fixture/reasoner#low"
+  }
+}
