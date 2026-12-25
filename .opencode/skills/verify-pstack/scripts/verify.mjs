@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import {
   appendFileSync,
@@ -26,20 +27,26 @@ import { stripVTControlCharacters } from "node:util";
 const self = fileURLToPath(import.meta.url);
 const repo = resolve(self, "../../../../..");
 const checkout = join(repo, "harness/pstack/opencode");
-const fixtures = resolve(self, "../../fixtures");
+const features = resolve(self, "../../features");
 // OpenCode puts an attached skill's text directly before the prompt, on the same line.
 const skillEnd = "</skill_content>";
 const usage = `usage: verify.mjs <command>
+  test [--package <package>] [feature]...
+                             run features/*.sh, each in its own run, and print PASS or FAIL
   launch [package]           start an isolated OpenCode with pstack (default: this checkout) and print the run folder
   doctor <run>               read-only check that the run is healthy and has the expected plugin
-  sh <run> <name> [script]   run a Bash script (or standard input) inside the run and save its transcript
+  sh <run> <name> [script]   run a Bash script (or standard input) in the run's project and save its transcript.
+                             Sets PROJECT, CONFIG, PKG, PLUGIN, SERVER, EVIDENCE and a disposable HOME.
   tui <run> start            open the real TUI in tmux
   tui <run> type <text>      type text without submitting it
   tui <run> key <key>...     press tmux keys, such as Enter, Escape or Down
   tui <run> wait <regex>     wait up to 20 seconds for the screen to match
   tui <run> show <name>      print the screen and save it as evidence
   requests <run>             list the model requests OpenCode sent
-  stop <run>                 stop everything the run started and keep its evidence`;
+  stop <run>                 stop everything the run started and keep its evidence
+
+The scripted model obeys a prompt line \`CALL <tool> <json>\` and echoes any other prompt.
+A package is a folder or a Git package, such as "git+file://$PWD#main::path:harness/pstack/opencode".`;
 
 class Failure extends Error {
   constructor(message, status) {
@@ -49,7 +56,7 @@ class Failure extends Error {
 }
 
 const [command, ...args] = process.argv.slice(2);
-const commands = { launch, serve, doctor, sh, tui, requests, stop };
+const commands = { test, launch, serve, doctor, sh, tui, requests, stop };
 try {
   if (!Object.hasOwn(commands, command ?? "")) fail(usage, 2);
   await commands[command](...args);
@@ -72,7 +79,7 @@ function open(run) {
   return { root, work, evidence: join(root, "evidence"), ...JSON.parse(readFileSync(join(work, "run.json"), "utf8")) };
 }
 
-function environment({ work, evidence, origin, password, plugin, pkg }) {
+function environment({ root, work, evidence, origin, password, plugin, pkg }) {
   return {
     PATH: [join(work, "bin"), process.env.PATH].join(delimiter),
     TERM: "xterm-256color",
@@ -93,12 +100,48 @@ function environment({ work, evidence, origin, password, plugin, pkg }) {
     CONFIG: join(work, "config/opencode/opencode.json"),
     PKG: pkg,
     PLUGIN: plugin,
-    FIXTURES: fixtures,
+    REPO: repo,
+    RUN: root,
+    VERIFY: self,
     EVIDENCE: evidence,
   };
 }
 
-async function launch(plugin = checkout) {
+async function test(...names) {
+  const plugin = names[0] === "--package" ? names.splice(0, 2)[1] : undefined;
+  const known = readdirSync(features)
+    .filter((file) => file !== "lib.sh")
+    .map((file) => basename(file, ".sh"));
+  const unknown = names.filter((name) => !known.includes(name));
+  if (unknown.length) fail(`Unknown feature: ${unknown.join(", ")}. Choose from ${known.join(", ")}.`, 2);
+  const results = await Promise.all((names.length ? names : known).map((name) => testFeature(name, plugin)));
+  if (results.includes(false)) process.exitCode = 1;
+}
+
+async function testFeature(name, plugin) {
+  const root = await start(plugin);
+  const run = open(root);
+  const log = join(run.evidence, `${name}.log`);
+  const output = openSync(log, "a");
+  const script = `. "${features}/lib.sh"; . "${features}/${name}.sh"`;
+  const child = spawn("bash", ["-euo", "pipefail", "-c", script], {
+    cwd: join(run.work, "project"),
+    env: environment(run),
+    stdio: ["ignore", output, output],
+  });
+  const [status] = await once(child, "close");
+  closeSync(output);
+  await end(run);
+  console.log(`${status === 0 ? "PASS" : "FAIL"} ${name} ${log}`);
+  if (status !== 0) console.log(readFileSync(log, "utf8").trim().split("\n").slice(-12).join("\n"));
+  return status === 0;
+}
+
+async function launch(plugin) {
+  console.log(await start(plugin));
+}
+
+async function start(plugin = checkout) {
   if (plugin === checkout && !existsSync(join(checkout, "node_modules/jsonc-parser")))
     fail("Plugin dependencies are missing or stale. Run: npm ci --prefix harness/pstack/opencode");
   const root = mkdtempSync(join(realpathSync(tmpdir()), "verify-pstack-"));
@@ -122,7 +165,7 @@ async function launch(plugin = checkout) {
     fail(`Launch failed. Evidence: ${evidence}\n${output}`);
   }
   child.unref();
-  console.log(root);
+  return root;
 }
 
 async function serve(root, plugin) {
@@ -376,6 +419,11 @@ function requests(path) {
 
 async function stop(path) {
   const run = open(path);
+  await end(run);
+  console.log(`Stopped. Evidence: ${run.evidence}`);
+}
+
+async function end(run) {
   spawnSync("tmux", ["-L", basename(run.root), "kill-server"]);
   if (owned(run)) {
     process.kill(run.pid, "SIGTERM");
@@ -383,5 +431,4 @@ async function stop(path) {
     if (owned(run)) fail(`Process ${run.pid} did not stop. Its files are still in ${run.work}`);
   }
   rmSync(run.work, { recursive: true, force: true });
-  console.log(`Stopped. Evidence: ${run.evidence}`);
 }
