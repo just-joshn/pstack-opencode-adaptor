@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -28,7 +29,8 @@ const OVERNIGHT_WAKES = `${ADAPTER}#overnight-wakes`;
 const GUIDE = "docs/guide";
 // OpenCode V2 loads plugins through package.json exports rather than plugin.json manifests.
 const MANIFESTS = [];
-const COMMAND = "node scripts/generate-pstack-harness-trees.mjs";
+const SCRIPT = "scripts/generate-pstack-harness-trees.mjs";
+const COMMAND = `node ${SCRIPT}`;
 const GITHUB = "https://github.com/cursor/plugins";
 const LINK = /\]\(([^)\s]+)\)/g;
 // Describe the OpenCode harness tree without Claude Code wording.
@@ -41,11 +43,15 @@ Cursor uses \`pstack/\` directly, and OpenCode installs \`${TREE}/\`. The tree l
 After editing the generator or hand-written files, run \`${COMMAND}\` from the repository root and commit the result.
 `;
 
-const OVERRIDES = [
-  "skills/poteto-mode/scripts/worktree-audit.sh",
-  "skills/poteto-mode/playbooks/worktree-cleanup.md",
-  "skills/sharpen/SKILL.md",
-];
+// Hand-written replacements for upstream files, with the SHA-256 of the upstream version each one was ported from.
+const OVERRIDES = new Map([
+  ["skills/poteto-mode/scripts/worktree-audit.sh", "06be04b38346ded24ce761d373726f98cd9b9737f20ec98214e88b5f08f521b8"],
+  [
+    "skills/poteto-mode/playbooks/worktree-cleanup.md",
+    "2d4d3dcc9e4ddff4770c5f2a254c7915e6bbed968861cfa0c3c45bd04f99b3a5",
+  ],
+  ["skills/sharpen/SKILL.md", "aac4f8e6a1ffd70e3763314db37d3c2eb0cfea08bc63e98907aca6dae0343031"],
+]);
 
 // List every hand-written file in harness/pstack/opencode/ so the generator reads them in place and never rewrites them.
 const HAND_WRITTEN = [
@@ -65,7 +71,7 @@ const HAND_WRITTEN = [
   "skills/control-cli/SKILL.md",
   "skills/control-ui/SKILL.md",
   "skills/verify-this/SKILL.md",
-  ...OVERRIDES,
+  ...OVERRIDES.keys(),
 ];
 const HAND_WRITTEN_SET = new Set(HAND_WRITTEN);
 
@@ -480,11 +486,22 @@ try {
   const TREE_DIR = join(OUT, TREE);
 
   for (const rel of HAND_WRITTEN) {
-    const override = OVERRIDES.includes(rel);
+    const override = OVERRIDES.has(rel);
     const upstream = existsSync(join(PSTACK, rel));
     if (override && !upstream) {
       console.log(`FAIL upstream pstack/${rel} is gone; remove its OpenCode override`);
       process.exit(1);
+    }
+    if (override) {
+      const hash = createHash("sha256")
+        .update(readFileSync(join(PSTACK, rel)))
+        .digest("hex");
+      if (hash !== OVERRIDES.get(rel)) {
+        console.log(
+          `FAIL upstream pstack/${rel} changed. Port the change to harness/pstack/${TREE}/${rel}, then set its hash in OVERRIDES to ${hash}`,
+        );
+        process.exit(1);
+      }
     }
     if (!override && upstream) {
       console.log(`FAIL upstream pstack/${rel} conflicts with hand-written file`);
@@ -496,7 +513,7 @@ try {
     }
   }
 
-  for (const rel of [ADAPTER, ...OVERRIDES]) {
+  for (const rel of [ADAPTER, ...OVERRIDES.keys()]) {
     mkdirSync(dirname(join(PSTACK, rel)), { recursive: true });
     copyFileSync(join(TREE_DIR, rel), join(PSTACK, rel));
   }
@@ -652,8 +669,18 @@ try {
   for (const link of dangling) console.log(`FAIL ${link}`);
   if (dangling.length > 0) process.exit(1);
 
+  const onDisk = new Map(existsSync(OUT) ? walk(OUT).map((path) => [relative(OUT, path), file(path)]) : []);
+  const committed = new Set(
+    execFileSync("git", ["-C", OUT, "ls-tree", "-r", "-z", "--name-only", "HEAD", "."], { encoding: "utf8" }).split(
+      "\0",
+    ),
+  );
+  const unlisted = [...onDisk.keys()].filter((path) => !rendered.has(path) && !committed.has(path));
+  for (const path of unlisted)
+    console.log(`FAIL harness/pstack/${path} is not in HAND_WRITTEN. List it in ${SCRIPT}, or delete it.`);
+  if (unlisted.length > 0) process.exit(1);
+
   if (process.argv.includes("--check")) {
-    const onDisk = new Map(existsSync(OUT) ? walk(OUT).map((path) => [relative(OUT, path), file(path)]) : []);
     /** @type {Set<string>} */
     const paths = new Set([...rendered.keys(), ...onDisk.keys()]);
     const drifted = [...paths].sort().filter((path) => {
@@ -662,19 +689,18 @@ try {
     });
     for (const path of drifted.slice(0, 20)) console.log(`harness/pstack/${path}`);
     if (drifted.length > 0) {
-      console.log(`harness/pstack is out of date. Run \`${COMMAND}\` and commit the result.`);
+      console.log(
+        `harness/pstack differs from what ${SCRIPT} generates from live upstream.
+If you edited a file above, \`${COMMAND}\` would discard the edit. Make it in SOURCE_REPLACEMENTS, or list a new file in HAND_WRITTEN.
+If you did not, upstream changed. Run \`${COMMAND}\` and commit the result.`,
+      );
       process.exit(1);
     }
     console.log("harness/pstack is up to date.");
   } else {
     // Preserve hand-written files in place: delete only stale generated files and skip rewriting hand-written files.
     const handWrittenRendered = new Set(HAND_WRITTEN.map((rel) => `${TREE}/${rel}`));
-    if (existsSync(OUT)) {
-      for (const path of walk(OUT)) {
-        const rel = relative(OUT, path);
-        if (!rendered.has(rel) && !handWrittenRendered.has(rel)) rmSync(path, { force: true });
-      }
-    }
+    for (const rel of onDisk.keys()) if (!rendered.has(rel)) rmSync(join(OUT, rel), { force: true });
     for (const [path, { bytes, executable }] of rendered) {
       if (handWrittenRendered.has(path)) continue;
       mkdirSync(dirname(join(OUT, path)), { recursive: true });
