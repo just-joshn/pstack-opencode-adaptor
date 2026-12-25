@@ -120,7 +120,6 @@ function environment({ root, work, evidence, origin, password, plugin, pkg }) {
     CONFIG: join(work, "config/opencode/opencode.json"),
     PKG: pkg,
     PLUGIN: plugin,
-    REPO: repo,
     RUN: root,
     VERIFY: self,
     EVIDENCE: evidence,
