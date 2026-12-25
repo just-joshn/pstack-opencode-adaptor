@@ -1,5 +1,13 @@
-commit=$(git -C "$REPO" rev-parse HEAD)
-package="git+file://$REPO#$commit::path:harness/pstack/opencode"
+source="$HOME/source"
+folder=harness/pstack/opencode
+mkdir -p "$source/$folder"
+tar -C "$PKG" --exclude node_modules -cf "$HOME/package.tar" .
+tar -C "$source/$folder" -xf "$HOME/package.tar"
+git -C "$source" init -q
+git -C "$source" add -A
+git -C "$source" commit -qm "Package under test"
+commit=$(git -C "$source" rev-parse HEAD)
+package="git+file://$source#$commit::path:$folder"
 
 configure '.plugins = []'
 opencode api location.reload

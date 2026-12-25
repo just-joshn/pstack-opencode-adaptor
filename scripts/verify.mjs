@@ -30,6 +30,8 @@ const checkout = join(repo, "harness/pstack/opencode");
 const features = resolve(self, "../verify");
 // OpenCode puts an attached skill's text directly before the prompt, on the same line.
 const skillEnd = "</skill_content>";
+const processGroups = new Set();
+let interrupted = false;
 const usage = `usage: verify.mjs <command>
   test [--package <package>] [feature]...
                              run scripts/verify/*.sh, each in its own run, and print PASS or FAIL
@@ -57,6 +59,9 @@ class Failure extends Error {
 }
 
 const [command, ...args] = process.argv.slice(2);
+if (command === "test" || command === "launch") {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, interrupt);
+}
 const commands = { test, launch, serve, doctor, sh, tui, requests, stop };
 try {
   if (!Object.hasOwn(commands, command ?? "")) fail(usage, 2);
@@ -66,6 +71,20 @@ try {
   // process.exit would truncate this on a macOS pipe.
   console.error(error.message);
   process.exitCode = error.status;
+}
+
+function interrupt() {
+  if (interrupted) return;
+  interrupted = true;
+  process.exitCode = 130;
+  for (const pid of processGroups) {
+    try {
+      process.kill(-pid);
+    } catch (error) {
+      // macOS reports EPERM for a group that has just exited.
+      if (!["ESRCH", "EPERM"].includes(error.code)) throw error;
+    }
+  }
 }
 
 function fail(message, status = 1) {
@@ -109,14 +128,17 @@ function environment({ root, work, evidence, origin, password, plugin, pkg }) {
 }
 
 async function test(...names) {
-  const plugin = names[0] === "--package" ? names.splice(0, 2)[1] : undefined;
+  const custom = names[0] === "--package";
+  const plugin = custom ? names.splice(0, 2)[1] : undefined;
+  if (custom && !plugin) fail("--package needs a folder or a Git package.", 2);
   const known = readdirSync(features)
     .filter((file) => file !== "lib.sh")
     .map((file) => basename(file, ".sh"));
   const unknown = names.filter((name) => !known.includes(name));
   if (unknown.length) fail(`Unknown feature: ${unknown.join(", ")}. Choose from ${known.join(", ")}.`, 2);
   const results = await Promise.all((names.length ? names : known).map((name) => testFeature(name, plugin)));
-  if (results.includes(false)) process.exitCode = 1;
+  if (interrupted) console.error("Interrupted. Every run is stopped.");
+  else if (results.includes(false)) process.exitCode = 1;
 }
 
 async function testFeature(name, plugin) {
@@ -127,12 +149,16 @@ async function testFeature(name, plugin) {
   const script = `. "${features}/lib.sh"; . "${features}/${name}.sh"`;
   const child = spawn("bash", ["-euo", "pipefail", "-c", script], {
     cwd: join(run.work, "project"),
+    detached: true,
     env: environment(run),
     stdio: ["ignore", output, output],
   });
+  processGroups.add(child.pid);
   const [status] = await once(child, "close");
+  processGroups.delete(child.pid);
   closeSync(output);
   await end(run);
+  if (interrupted) return false;
   console.log(`${status === 0 ? "PASS" : "FAIL"} ${name} ${log}`);
   if (status !== 0) console.log(readFileSync(log, "utf8").trim().split("\n").slice(-12).join("\n"));
   return status === 0;
@@ -142,7 +168,8 @@ async function launch(plugin) {
   console.log(await start(plugin));
 }
 
-async function start(plugin = checkout) {
+async function start(source = checkout) {
+  const plugin = existsSync(source) ? resolve(source) : source;
   if (plugin === checkout && !existsSync(join(checkout, "node_modules/jsonc-parser")))
     fail("Plugin dependencies are missing or stale. Run: npm ci --prefix harness/pstack/opencode");
   const root = mkdtempSync(join(realpathSync(tmpdir()), "verify-pstack-"));
@@ -157,13 +184,15 @@ async function start(plugin = checkout) {
     stdio: ["ignore", log, log],
   });
   closeSync(log);
+  processGroups.add(child.pid);
   let exited = false;
   child.once("exit", () => (exited = true));
-  while (!exited && !existsSync(join(work, "run.json"))) await delay(100);
+  while (!exited && (interrupted || !existsSync(join(work, "run.json")))) await delay(100);
+  processGroups.delete(child.pid);
   if (exited) {
     const output = readFileSync(join(evidence, "server.log"), "utf8").trim();
     rmSync(work, { recursive: true, force: true });
-    fail(`Launch failed. Evidence: ${evidence}\n${output}`);
+    fail(interrupted ? "Interrupted." : `Launch failed. Evidence: ${evidence}\n${output}`, interrupted ? 130 : 1);
   }
   child.unref();
   return root;
