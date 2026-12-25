@@ -10,7 +10,7 @@
     "typecheck": "tsc -p harness/pstack/opencode",
     "generate": "node scripts/generate-pstack-harness-trees.mjs",
     "generate:check": "node scripts/generate-pstack-harness-trees.mjs --check",
-    "verify": "node .opencode/skills/verify-pstack/scripts/verify.mjs test",
+    "verify": "node scripts/verify.mjs test",
     "test:adapter": "node --test scripts/test-opencode-adapter.mjs scripts/test-gitlab-model-plan.mjs",
     "test:helpers": "node --test scripts/test-package.mjs scripts/test-readiness.mjs scripts/test-worktree-audit.mjs",
     "test:skills": "node --disable-warning=ExperimentalWarning --test \"harness/pstack/opencode/skills/*/scripts/test/*.test.ts\""

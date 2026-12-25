@@ -25,14 +25,14 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 const self = fileURLToPath(import.meta.url);
-const repo = resolve(self, "../../../../..");
+const repo = resolve(self, "../..");
 const checkout = join(repo, "harness/pstack/opencode");
-const features = resolve(self, "../../features");
+const features = resolve(self, "../verify");
 // OpenCode puts an attached skill's text directly before the prompt, on the same line.
 const skillEnd = "</skill_content>";
 const usage = `usage: verify.mjs <command>
   test [--package <package>] [feature]...
-                             run features/*.sh, each in its own run, and print PASS or FAIL
+                             run scripts/verify/*.sh, each in its own run, and print PASS or FAIL
   launch [package]           start an isolated OpenCode with pstack (default: this checkout) and print the run folder
   doctor <run>               read-only check that the run is healthy and has the expected plugin
   sh <run> <name> [script]   run a Bash script (or standard input) in the run's project and save its transcript.
@@ -43,7 +43,8 @@ const usage = `usage: verify.mjs <command>
   tui <run> wait <regex>     wait up to 20 seconds for the screen to match
   tui <run> show <name>      print the screen and save it as evidence
   requests <run>             list the model requests OpenCode sent
-  stop <run>                 stop everything the run started and keep its evidence
+  stop <run>                 stop everything the run started and keep its evidence. Never kill opencode by name:
+                             the user's own service has the same name.
 
 The scripted model obeys a prompt line \`CALL <tool> <json>\` and echoes any other prompt.
 A package is a folder or a Git package, such as "git+file://$PWD#main::path:harness/pstack/opencode".`;
