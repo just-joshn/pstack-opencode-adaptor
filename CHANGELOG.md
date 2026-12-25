@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.2.2] - 2026-12-25
+
+### Fixed
+
+- Setup applies the effort limit to SAP AI Core models again. The live model catalog renamed their provider package from `@jerome-benoit/sap-ai-provider-v2` to `@jerome-benoit/sap-ai-provider`, so setup accepted variants above `xhigh` without a warning and could not pick a variant for a budget. It now recognizes both names.
+
 ## [4.2.1] - 2026-12-22
 
 ### Fixed
