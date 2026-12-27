@@ -393,6 +393,9 @@ export default {
 };`,
   );
   const pluginConfig = { package: plugin, options: { roleSeats: Object.keys(roleModels) } };
+  const misnamedSeats = Object.fromEntries(
+    ["pstack/readonly/Judge", "pstack/poteto-agent/Main", "pstack/custom"].map((id) => [id, { mode: "subagent" }]),
+  );
   await Promise.all([
     fixture("defaults", pluginConfig, {
       [reader]: { model: roleModels[reader], system: customSystem },
@@ -404,6 +407,21 @@ export default {
     fixture("invalid-aliases", {
       ...pluginConfig,
       options: { ...pluginConfig.options, bareAliases: "false", readonlySkills: allowedSkills },
+    }),
+    fixture(
+      "invalid-lists",
+      {
+        ...pluginConfig,
+        options: { bareAliases: "false", roleSeats: "pstack/poteto-agent/a", readonlySkills: "deslop" },
+      },
+      misnamedSeats,
+    ),
+    fixture("invalid-entries", {
+      ...pluginConfig,
+      options: {
+        roleSeats: ["pstack/readonly/Judge", reader, 7],
+        readonlySkills: ["deslop", "review *", 7, ""],
+      },
     }),
     fixture("worktree", pluginConfig),
     fixture("override", pluginConfig),
@@ -3103,6 +3121,55 @@ test("a non-boolean bareAliases keeps aliases off, names the problem, and keeps 
   assert.equal(edit.effect, "deny");
 });
 
+test("roleSeats and readonlySkills that are not arrays are named, ignored and grant nothing", async () => {
+  const { api, session } = await location("invalid-lists");
+  const { description } = (await api("command")).find(({ name }) => name === "pstack:why");
+  assert.match(description, /pstack options\.roleSeats: ignored "pstack\/poteto-agent\/a"\. It must be an array\b/);
+  assert.match(description, /pstack options\.readonlySkills: ignored "deslop"\. It must be an array\b/);
+  assert.match(description, /pstack options\.bareAliases must be a boolean\./);
+  assert.ok(!(await api("agent")).some(({ id }) => id === "pstack/poteto-agent/a"));
+  for (const [agent, action] of [
+    ["pstack/readonly", "skill"],
+    [reader, "read"],
+  ]) {
+    const { id } = await session(agent);
+    const result = await api(`session/${id}/permission`, { action, resources: ["deslop"] });
+    assert.equal(result.effect, "deny", `${agent} ${action}`);
+  }
+});
+
+test("invalid roleSeats and readonlySkills entries are named, and the valid ones beside them still work", async () => {
+  const { api, session } = await location("invalid-entries");
+  const commands = new Map((await api("command")).map(({ name, description }) => [name, description]));
+  const description = commands.get("pstack:why");
+  assert.equal(commands.get("why"), description);
+  assert.match(description, /pstack options\.roleSeats: ignored "pstack\/readonly\/Judge", 7\. It must be /);
+  assert.match(description, /pstack options\.readonlySkills: ignored 7, ""\. It must be /);
+  assert.doesNotMatch(description, /review \*|bareAliases/);
+  const agents = new Map((await api("agent")).map((agent) => [agent.id, agent]));
+  assert.ok(!agents.has("pstack/readonly/Judge"));
+  assert.match(agents.get(reader).description, /Seat: research\.$/);
+  const { id } = await session(reader);
+  for (const [action, resource, effect] of [
+    ["read", "sample file.txt", "allow"],
+    ["skill", "deslop", "allow"],
+    ["skill", "review notes", "deny"],
+    ["skill", "7", "deny"],
+    ["edit", "sample file.txt", "deny"],
+  ]) {
+    const result = await api(`session/${id}/permission`, { action, resources: [resource] });
+    assert.equal(result.effect, effect, `${action} ${resource}`);
+  }
+});
+
+test("valid options add nothing to command descriptions", async () => {
+  for (const name of ["defaults", "namespaced"]) {
+    const { api } = await location(name);
+    const { description } = (await api("command")).find(({ name }) => name === "pstack:why");
+    assert.equal(description, "Run the why skill", name);
+  }
+});
+
 test("native role seats inherit templates and keep their configured models", async () => {
   const { api } = await location("namespaced");
   const agents = new Map((await api("agent")).map((agent) => [agent.id, agent]));
@@ -3381,6 +3448,21 @@ test("a project alias override cannot leave a pstack seat with default tool perm
     resources: ["pstack/poteto-agent/feature"],
   });
   assert.equal(delegate.effect, "deny");
+});
+
+test("a native agent with an invalid pstack seat name cannot use tools or be delegated to", async () => {
+  const { api, id, session } = await location("invalid-lists");
+  const effect = async (sessionID, action, resource) =>
+    (await api(`session/${sessionID}/permission`, { action, resources: [resource] })).effect;
+  for (const [agent, expected] of [
+    ["pstack/readonly/Judge", "deny"],
+    ["pstack/poteto-agent/Main", "deny"],
+    ["pstack/custom", "allow"],
+  ]) {
+    const child = await session(agent);
+    assert.equal(await effect(child.id, "edit", "sample file.txt"), expected, `${agent} edits`);
+    assert.equal(await effect(id, "subagent", agent), expected, `delegation to ${agent}`);
+  }
 });
 
 test("OpenCode enforces the readonly allowlist and denies bootstrap actions without disabling Comment Sicko edits", async () => {

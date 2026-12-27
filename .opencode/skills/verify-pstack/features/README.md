@@ -31,7 +31,7 @@ Each feature file has an H1 title, one paragraph on the behavior that users see,
 | ---------------------------------------- | ---------------- | ------------------------------------------------------------- |
 | [Run a bundled skill](./commands.md)     | `commands`       | Slash commands, bare aliases, `@` mentions, project overrides |
 | [Delegate to pstack agents](./agents.md) | `agents`         | Writers, read-only agents, the idle agent, unregistered seats |
-| [Configure models](./setup.md)           | `setup`          | Model planning, preview, refusal, apply, repair               |
+| [Configure models](./setup.md)           | `setup`          | Planning, preview, refusal, apply, repair, unavailable models |
 | [Install and check pstack](./install.md) | `install`        | Install from Git, statechart, readiness, disable and enable   |
 | [Audit worktrees](./worktree-audit.md)   | `worktree-audit` | Which worktrees the cleanup playbook calls safe               |
 

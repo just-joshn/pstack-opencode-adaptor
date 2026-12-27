@@ -38,7 +38,7 @@ const deadline = Date.now() + timeout;
 let loaded = false;
 let active;
 do {
-  const plugins = await query("plugin.list");
+  const plugins = (await query("plugin.list")) ?? [];
   loaded ||= plugins.length > 0;
   const matches = plugins.filter((p) => p.id === options.id);
   const running = matches.find((p) => p.state?.status === "active");
@@ -56,8 +56,7 @@ do {
     active = running;
     break;
   }
-  const remaining = deadline - Date.now();
-  if (remaining > 0) await delay(Math.min(interval, remaining));
+  await pause();
 } while (Date.now() < deadline);
 
 if (!loaded) fail(1, `OpenCode did not load plugins for ${directory} within ${timeout} ms`);
@@ -84,22 +83,52 @@ if (options.id === "pstack") {
       `Native reviewers in ${entry.path ?? "config"} can outlive pstack: ${native.join(", ")}. Run setup or use --repair before delegating.`,
     );
   }
+
+  let unavailable;
+  do {
+    const [agents, models] = await Promise.all([query("agent.list"), query("model.list")]);
+    if (!agents || !models) break;
+    unavailable = agents.filter(({ id, model }) => id.startsWith("pstack/") && model && !available(model, models));
+    if (!unavailable.length) break;
+    await pause();
+  } while (Date.now() < deadline);
+  if (!unavailable) fail(1, `OpenCode did not list agents and models for ${directory} within ${timeout} ms`);
+  const problems = unavailable.map(
+    ({ id, model }) =>
+      `${id} uses ${reference(model)}, which this location's model catalog does not have. Rerun /pstack:setup-pstack or fix the model.`,
+  );
+  if (problems.length) fail(1, problems.join("\n"));
 }
 console.log(`${options.id} is active for ${directory} (${source(active)})`);
 
+async function pause() {
+  await delay(Math.max(0, Math.min(interval, deadline - Date.now())));
+}
+
+// The same rule as planSeat in src/model-plan.ts. Node cannot load TypeScript from an installed package.
+function available({ providerID, id, variant }, models) {
+  const model = models.find((entry) => entry.enabled && entry.providerID === providerID && entry.id === id);
+  return model && (!variant || variant === "default" || model.variants.some((entry) => entry.id === variant));
+}
+
+function reference({ providerID, id, variant }) {
+  return `${providerID}/${id}${variant ? `#${variant}` : ""}`;
+}
+
+// Returns nothing when the deadline stops a list that the caller polls.
 async function query(method) {
   const timeout = Math.max(1, deadline - Date.now());
   let result;
   try {
-    result = await run(bin, ["api", method, ...args], { timeout });
+    result = await run(bin, ["api", method, ...args], { timeout, maxBuffer: Infinity });
   } catch (error) {
-    if (error.killed && method === "plugin.list") return [];
+    if (error.killed && method !== "config.get") return;
     if (error.code === "ENOENT") fail(2, `could not run ${bin}: not found`);
     fail(2, `${bin} api ${method} failed: ${(error.stderr || error.message).trim()}`);
   }
   try {
     const response = JSON.parse(result.stdout);
-    const data = method === "plugin.list" ? response.data : response;
+    const data = Array.isArray(response) ? response : response.data;
     if (!Array.isArray(data)) throw new Error("Expected an array");
     return data;
   } catch {

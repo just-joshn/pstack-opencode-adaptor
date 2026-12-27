@@ -4,7 +4,14 @@ import { type Agent, Model, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
 import { ignoresResourceCase, wildcard, windows } from "./permissions.mjs"
-import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
+import {
+  decodeReviewers,
+  expandHome,
+  isReserved,
+  isReviewer,
+  readonlyAgent,
+  seatID,
+} from "./seats.mjs"
 
 const root = new URL("../", import.meta.url)
 const adapter = fileURLToPath(new URL("docs/harness/opencode.md", root))
@@ -87,10 +94,21 @@ export default Plugin.define({
       }
     })
 
-    const readonlySkills: unknown = ctx.options.readonlySkills
-    const skillIDs = Array.isArray(readonlySkills)
-      ? readonlySkills.filter((id): id is string => typeof id === "string" && /^[^*?]+$/.test(id))
-      : []
+    const warnings: string[] = []
+    const readIDs = (option: string, expected: string, valid: RegExp) => {
+      const { [option]: value = [] }: Record<string, unknown> = ctx.options
+      const usable = (id: unknown): id is string => typeof id === "string" && valid.test(id)
+      const ids = Array.isArray(value) ? value.filter(usable) : []
+      const ignored: unknown[] = Array.isArray(value) ? value.filter((id) => !usable(id)) : [value]
+      if (ignored.length) {
+        const list = ignored.map((entry) => JSON.stringify(entry)).join(", ")
+        warnings.push(
+          `pstack options.${option}: ignored ${list}. It must be an array of ${expected}.`,
+        )
+      }
+      return ids
+    }
+    const skillIDs = readIDs("readonlySkills", "skill IDs", /./s).filter((id) => !/[*?]/.test(id))
     const profiles = new Map<string, AgentProfile>([
       [
         "pstack/poteto-agent",
@@ -132,9 +150,12 @@ export default Plugin.define({
         },
       ],
     ])
-    const roleSeats: unknown = ctx.options.roleSeats
-    for (const id of Array.isArray(roleSeats) ? roleSeats : []) {
-      if (typeof id !== "string") continue
+    const roleSeats = readIDs(
+      "roleSeats",
+      "lowercase seat IDs, such as pstack/readonly/judge",
+      seatID,
+    )
+    for (const id of roleSeats) {
       const match = seatID.exec(id)
       if (!match) continue
       const [, profile, seat] = match
@@ -142,7 +163,7 @@ export default Plugin.define({
       if (!template) continue
       profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
     }
-    const missingSeat = (id: string) => seatID.test(id) && !profiles.has(id)
+    const missingSeat = (id: string) => isReserved(id) && !profiles.has(id)
     const isReadOnly = (agent: string | undefined) =>
       agent !== undefined && isReviewer(agent) && profiles.has(agent)
     const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
@@ -208,7 +229,9 @@ export default Plugin.define({
       const unregistered = agent && missingSeat(agent) ? agent : target
       if (unregistered) {
         event.effect = "deny"
-        event.message = `Add ${unregistered} to options.roleSeats on the effective pstack plugin entry.`
+        event.message = seatID.test(unregistered)
+          ? `Add ${unregistered} to options.roleSeats on the effective pstack plugin entry.`
+          : `Rename ${unregistered}. A pstack seat name has only lowercase letters, numbers and single hyphens.`
         return
       }
       // OpenCode appends global rules after this plugin's agent rules, and session rules after both.
@@ -236,10 +259,10 @@ export default Plugin.define({
     })
 
     const { bareAliases = true } = ctx.options
-    const warning =
-      typeof bareAliases === "boolean"
-        ? ""
-        : ". pstack options.bareAliases must be a boolean. Bare aliases are off."
+    if (typeof bareAliases !== "boolean") {
+      warnings.push("pstack options.bareAliases must be a boolean. Bare aliases are off.")
+    }
+    const warning = warnings.length ? `. ${warnings.join(" ")}` : ""
     const existing =
       bareAliases === true
         ? new Set((await ctx.command.list()).data.map(({ name }) => name))

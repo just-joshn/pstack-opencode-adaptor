@@ -26,3 +26,9 @@ reload
 contains "an unregistered seat is refused" "Add pstack/poteto-agent/ghost to options.roleSeats" \
   "$(delegate pstack/poteto-agent/ghost 'CALL write {"path":"ghost.txt","content":"x"}' 2>&1)"
 absent "an unregistered seat cannot write" ghost.txt
+
+configure '.agents["pstack/readonly/Ghost"] = {mode: "subagent", model: "fixture/scripted"}'
+exits 1 reload
+contains "a seat with an invalid name is refused" "Rename pstack/readonly/Ghost" \
+  "$(delegate pstack/readonly/Ghost 'CALL write {"path":"capital.txt","content":"x"}' 2>&1)"
+absent "a seat with an invalid name cannot write" capital.txt

@@ -1,6 +1,6 @@
 # Configure models
 
-A user chooses a model for each pstack role. Setup previews the choice, writes it to the OpenCode config and a role file, and refuses a choice that cannot work. Repair moves read-only reviewers from an older setup into the plugin's options.
+A user chooses a model for each pstack role. Setup previews the choice, writes it to the OpenCode config and a role file, and refuses a choice that cannot work. Repair moves read-only reviewers from an older setup into the plugin's options. Setup does not know which models exist, so the readiness check names an agent whose model is unavailable.
 
 ## Sub-features
 
@@ -10,11 +10,13 @@ A user chooses a model for each pstack role. Setup previews the choice, writes i
 - `setup-apply` writes the config and `rules/pstack-models.md`, and the seats become live agents.
 - `setup-judge` keeps a configured judge read-only and on its own variant.
 - `setup-repair` moves a native reviewer into the plugin's options.
+- `setup-unavailable` applies a model that the catalog does not have, and readiness names the agent and the model.
 
 ## How to get to it (user POV)
 
 - Run `/pstack:setup-pstack` and answer its questions. The agent then calls the planning tool and runs `src/setup.mjs` with `--preview` and `--apply`.
 - Run `src/setup.mjs` with `--repair` from a terminal, as the README describes.
+- Run `scripts/check-readiness.mjs` after setup and reload.
 
 ## Driving it with verify.mjs
 
@@ -98,9 +100,23 @@ jq -c '{agents: (.agents | keys), readonlyAgents: (.plugins[0].options.readonlyA
 EOF
 ```
 
+**Unavailable model.** Apply a plan with a model that does not exist. Setup exits `0`. Readiness exits `1` with `pstack/poteto-agent/main uses fixture/nope#zzz`. Apply the first plan again, and readiness exits `0`.
+
+```sh
+$V sh "$R" setup-unavailable <<'EOF'
+. "${VERIFY%.mjs}/lib.sh"
+jq '.models["pstack/poteto-agent/main"] = "fixture/nope#zzz"' "$HOME/plan.json" > "$HOME/missing.json"
+setup --apply < "$HOME/missing.json"; echo "setup: $?"
+reload --timeout 5000; echo "readiness before: $?"
+setup --apply < "$HOME/plan.json"; echo "setup again: $?"
+reload; echo "readiness after: $?"
+EOF
+```
+
 ## Gotchas
 
 - The questions that `/pstack:setup-pstack` asks need a real model. These steps prove the tool and the script that it uses.
 - Setup matches the package string in the config exactly. Pass `$PLUGIN`, not `$PKG`. The `setup` helper does this.
 - `--preview` and `--apply` read the plan from standard input. `--repair` does not.
 - A new seat is not live until `reload`.
+- Readiness waits until its deadline before it reports an unavailable model. Without `--timeout`, that takes 30 seconds.

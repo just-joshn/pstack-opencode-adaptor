@@ -9,6 +9,7 @@ A session hands work to a pstack agent. Writers get pstack's instructions and ca
 - `delegate-readonly` gives `pstack/readonly` only `glob`, `grep` and `read`.
 - `delegate-bootstrap` gives `pstack/bootstrap` no tools.
 - `delegate-unregistered` refuses a pstack seat that is missing from `roleSeats`.
+- `delegate-misnamed` refuses a native agent with an invalid pstack seat name.
 
 ## How to get to it (user POV)
 
@@ -75,6 +76,18 @@ configure '.agents["pstack/poteto-agent/ghost"] = {mode: "subagent", model: "fix
 reload
 delegate pstack/poteto-agent/ghost 'CALL write {"path":"ghost.txt","content":"x"}'
 absent "ghost.txt is absent" ghost.txt
+EOF
+```
+
+**Misnamed seat.** Define a native agent with a capital letter in its seat name. Readiness exits `1`, because it is also a native reviewer. The delegation is refused with `Rename pstack/readonly/Ghost`, and `capital.txt` is absent.
+
+```sh
+$V sh "$R" delegate-misnamed <<'EOF'
+. "${VERIFY%.mjs}/lib.sh"
+configure '.agents["pstack/readonly/Ghost"] = {mode: "subagent", model: "fixture/scripted"}'
+reload; echo "readiness: $?"
+delegate pstack/readonly/Ghost 'CALL write {"path":"capital.txt","content":"x"}'
+absent "capital.txt is absent" capital.txt
 EOF
 ```
 

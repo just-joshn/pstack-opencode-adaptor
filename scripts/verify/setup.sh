@@ -56,3 +56,10 @@ exits 0 setup --repair
 exits 0 reload
 same "repair moves the reviewer into the plugin options" '[false,true]' \
   "$(jq -c '[(.agents | has("pstack/readonly/old")), (.plugins[0].options.readonlyAgents | has("pstack/readonly/old"))]' "$CONFIG")"
+
+jq '.models["pstack/poteto-agent/main"] = "fixture/nope#zzz"' "$HOME/plan.json" > "$HOME/missing.json"
+exits 0 from "$HOME/missing.json" --apply
+exits 1 reload --timeout 5000
+contains "readiness names the agent and the model it cannot use" "pstack/poteto-agent/main uses fixture/nope#zzz" "$output"
+exits 0 from "$HOME/plan.json" --apply
+exits 0 reload
