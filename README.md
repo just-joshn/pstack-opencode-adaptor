@@ -22,10 +22,10 @@ Run the readiness check in the directory you plan to use:
 node harness/pstack/opencode/scripts/check-readiness.mjs --directory "$PWD"
 ```
 
-The example uses the repository path. The installed package also includes `scripts/check-readiness.mjs`. Use `--server <url>` for a private server or `--timeout <ms>` to change the 30-second deadline.
+The example uses the repository path. The installed package also includes `scripts/check-readiness.mjs`. Use `--server <url>` for a private server or `--timeout <ms>` to change the 30-second deadline. The model catalog can still be loading after a restart, so the check waits until the deadline before it reports an unavailable model.
 
-- `0`: pstack is active and the check found no independent reviewers in the config documents or Markdown agent directories. Other plugins can still have errors.
-- `1`: a reviewer needs repair, an agent file could not be verified, or the plugin is missing, failed, duplicated or timed out.
+- `0`: pstack is active, the check found no independent reviewers in the config documents or Markdown agent directories, and every model set on a `pstack/` agent is available. Other plugins can still have errors.
+- `1`: a reviewer needs repair, an agent file could not be verified, a `pstack/` agent uses an unavailable model or variant, or the plugin is missing, failed, duplicated or timed out.
 - `2`: the CLI failed or returned an unexpected response.
 
 To inspect the plugin status directly, run `opencode api plugin.list --param "location[directory]=$PWD"`. A failed entry includes an `error` field.
