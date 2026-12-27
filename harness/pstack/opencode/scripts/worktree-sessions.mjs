@@ -218,8 +218,9 @@ function scanSession({ id, found }, candidates, historical = false) {
     }
     return candidates.size > 0;
   };
-  paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
-  if (candidates.size) paged("session.inbox.list", [`sessionID=${id}`], [], scan);
+  // Delivery moves a prompt from the inbox to the messages, so read the inbox first.
+  paged("session.inbox.list", [`sessionID=${id}`], [], scan);
+  if (candidates.size) paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
 }
 
 const server = process.env.PSTACK_OPENCODE_SERVER;
@@ -234,12 +235,17 @@ if (
   physical(project.canonical) !== main
 )
   throw new Error("Could not resolve the main worktree's OpenCode project");
-paged("session.list", [], ["limit=200", "order=desc", `project=${project.id}`], (page) =>
-  page.data.forEach((session) => {
+// Oldest first: a session that becomes active moves ahead of the cursor, not behind it.
+let longestPage = 0;
+paged("session.list", [], ["limit=200", "order=asc", `project=${project.id}`], ({ data }) => {
+  for (const session of data) {
     if (session.projectID !== project.id) throw new Error("Session is outside the OpenCode project");
     record(session);
-  }),
-);
+  }
+  longestPage = Math.max(longestPage, data.length);
+  // A shorter page holds every session ahead of the cursor. Busy sessions would keep adding pages.
+  return data.length === longestPage;
+});
 for (const session of recent) scanSession(session, new Set(trees));
 if (!unlocatedBusy) {
   historical.sort((a, b) => b.found.updated - a.found.updated);
