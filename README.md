@@ -72,9 +72,10 @@ npm run check
 npm exec --yes --package=@opencode/cli@latest -- npm run test:adapter
 npm run test:helpers
 npm run test:skills
+npm run test:watch-pr
 ```
 
-The adapter suite starts an isolated server with a loopback model provider. Run it with the latest OpenCode V2 release as shown above. `npm run test:helpers` requires Git, Bash and `jq`.
+The adapter suite starts an isolated server with a loopback model provider. Run it with the latest OpenCode V2 release as shown above. `npm run test:helpers` requires Git, Bash and `jq`. `npm run test:watch-pr` requires Bun.
 
 `npm run verify` installs the plugin into an isolated OpenCode and drives it through the TUI and CLI with a scripted model. It also requires `opencode` and `tmux`. Run `node scripts/verify.mjs` to see the commands for exploring by hand.
 

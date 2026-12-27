@@ -45,6 +45,9 @@ jobs:
       - name: Test readiness and worktree audit
         run: npm run test:helpers
 
+      - name: Test watch-pr
+        run: npm exec --yes --package=bun@1.5.0 -- npm run test:watch-pr
+
   adapter:
     runs-on: ubuntu-latest
     strategy:
