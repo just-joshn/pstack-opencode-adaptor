@@ -80,6 +80,8 @@ EOF
 
 ## Gotchas
 
+- OpenCode puts `You are a subagent spawned by another session.` on the line before the child's prompt. The `child` helper allows for it.
+- pstack's own instructions reach the child in a separate `user` message, not in the `system` message.
 - Children run in the background. `opencode run` waits for them, and the parent gets the result in a later turn. The first `Tool result` line only says that the child started.
 - A seat that no config defines fails with `Unknown agent`. That is OpenCode's error, not pstack's refusal. Define the seat in `agents` to test pstack.
 - The scripted model can call a tool that was never offered, and the call fails. Check the tools in `requests.jsonl` as well, because that is what a real model sees.
