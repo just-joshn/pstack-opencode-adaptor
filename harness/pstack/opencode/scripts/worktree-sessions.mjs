@@ -188,7 +188,7 @@ function api(operation, params) {
   );
 }
 
-// Every page needs the same parameters. The cursor does not keep the limit, and OpenCode's default is 50.
+// The cursor does not keep the limit, and OpenCode's default is 50.
 function paged(operation, params, each) {
   const seen = new Set();
   let next;

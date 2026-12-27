@@ -33,7 +33,7 @@ const known = {};
 
 // A design that keeps every rule, and one broken variant for each guard. Each variant must break the rule it names.
 const sound = {
-  SessionPage: "= 1",
+  SessionLimit: "= 1",
   LimitOnEveryPage: "= TRUE",
   ListOrder: '= "asc"',
   ScanOrder: "<- InboxThenMessages",
@@ -45,7 +45,7 @@ const variants = [
   { name: "only the first session page", change: { FollowSessionPages: "= FALSE" }, guard: inTree },
   {
     name: "a limit on the first session page only",
-    change: { SessionPage: "= 2", LimitOnEveryPage: "= FALSE" },
+    change: { SessionLimit: "= 2", LimitOnEveryPage: "= FALSE" },
     guard: inTree,
   },
   { name: "only the first message page", change: { FollowMessagePages: "= FALSE" }, guard: message },
@@ -176,7 +176,7 @@ function simulate(size, position, chat, step) {
     inbox: [],
     ...(id === "chat" && chat),
   }));
-  const simulation = { main, tree, sessionPage: sizes[size], sessions, step };
+  const simulation = { main, tree, sessionLimit: sizes[size], sessions, step };
   return new Promise((resolve, reject) => {
     const preload = new URL("simulated-server.mjs", import.meta.url).href;
     const child = spawn(process.execPath, ["--import", preload, helper, main, tree], {
@@ -229,7 +229,7 @@ function report(label, ok, note) {
 
 const limit = Math.max(2, Math.floor(availableParallelism() / 2));
 const tlc = await findTlc();
-const pageOf = (size) => ({ SessionPage: `= ${sizes[size]}` });
+const pageOf = (size) => ({ SessionLimit: `= ${sizes[size]}` });
 const cases = [
   ...Object.keys(sizes).flatMap((size) => rules.map((rule) => ({ size, rule, values: pageOf(size), checked: [rule] }))),
   ...Object.keys(sizes).map((size) => ({ size, values: { ...sound, ...pageOf(size) }, checked: rules })),

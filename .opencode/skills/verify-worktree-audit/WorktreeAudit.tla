@@ -15,7 +15,7 @@ EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS
   SessionCount,       \* sessions in the project
-  SessionPage,        \* the limit= parameter of session.list (200 in the code)
+  SessionLimit,       \* the limit= parameter of session.list (200 in the code)
   LimitOnEveryPage,   \* paged() sends limit= with every page, not only the first
   MaxServerSteps,     \* server steps that can happen during one audit
   ListOrder,          \* the order= parameter of session.list
@@ -30,8 +30,8 @@ MessagesThenInbox == <<"messages", "inbox">>
 InboxThenMessages == <<"inbox", "messages">>
 MessagesOnly == <<"messages">>
 
-\* Sessions on a page with no limit=. OpenCode returns 50.
-DefaultPage == 1
+\* Sessions on a page when the request has no limit=. OpenCode returns 50.
+PageWithoutLimit == 1
 
 Sessions == 1..SessionCount
 
@@ -146,7 +146,7 @@ PastAnchor == {s \in Sessions :
 ListPage ==
   LET rank(s) == Cardinality({o \in PastAnchor : Before(o, s)}) + 1
       \* The cursor keeps the order and the project, but not the limit.
-      limit == IF listAnchor = 0 \/ LimitOnEveryPage THEN SessionPage ELSE DefaultPage
+      limit == IF listAnchor = 0 \/ LimitOnEveryPage THEN SessionLimit ELSE PageWithoutLimit
       size == IF Cardinality(PastAnchor) < limit THEN Cardinality(PastAnchor) ELSE limit
   IN [i \in 1..size |-> CHOOSE s \in PastAnchor : rank(s) = i]
 
