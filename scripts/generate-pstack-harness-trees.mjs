@@ -152,8 +152,29 @@ const SOURCE_REPLACEMENTS = [
   {
     path: "README.md",
     count: 1,
-    find: "`/create-skill` is a cursor built-in. cursor also ships a built-in `/autopilot` that watches a pr. inside `poteto-mode`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md) instead.",
-    replace: `use [native skill authoring](./${ADAPTER}#author-a-skill) to create a skill. inside \`poteto-mode\`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md).`,
+    find: [
+      "## not shipped here",
+      "",
+      "a few things `poteto-mode` references but doesn't bundle:",
+      "",
+      "- `/deslop` and the `deslop` skill ship in the `cursor-team-kit` plugin.",
+      "- `control-cli` (for CLIs and TUIs) and `control-ui` (for browser, Electron, web) ship in `cursor-team-kit` too.",
+      "- `/create-skill` is a cursor built-in. cursor also ships a built-in `/autopilot` that watches a pr. inside `poteto-mode`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md) instead.",
+      "",
+      "install `cursor-team-kit` alongside pstack if you want the full set.",
+    ].join("\n"),
+    replace: [
+      "## also in this plugin",
+      "",
+      "in cursor, these skills come from the separate `cursor-team-kit` plugin. the opencode plugin includes them, so you don't need to install anything else:",
+      "",
+      "- `/pstack:deslop` removes ai-generated slop from a diff.",
+      "- `/pstack:control-cli` drives clis and tuis.",
+      "- `/pstack:control-ui` drives browser, electron, and web uis.",
+      "- `/pstack:verify-this` tests a claim against fresh local evidence.",
+      "",
+      `to create a skill, use [native skill authoring](./${ADAPTER}#author-a-skill). inside \`poteto-mode\`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md).`,
+    ].join("\n"),
   },
   {
     path: "README.md",
@@ -208,6 +229,12 @@ const SOURCE_REPLACEMENTS = [
     count: 1,
     find: "`/loop` per component until the diff is zero.",
     replace: `Repeat per component until the diff is zero. For an unattended run, use [OpenCode wakes](../../../${OVERNIGHT_WAKES}).`,
+  },
+  {
+    path: "docs/guide/05-build-and-clean.md",
+    count: 1,
+    find: "`/deslop` ships in the `cursor-team-kit` plugin, not in pstack. If you don't have it, ask for the same outcome in plain words: remove narrating comments, unsupported guards, dead compatibility paths, and unrelated edits.",
+    replace: "The OpenCode plugin includes `/deslop`, so you don't need the `cursor-team-kit` plugin.",
   },
   {
     path: "docs/guide/07-overnight.md",
@@ -355,6 +382,41 @@ const SOURCE_REPLACEMENTS = [
     find: "Deno 2.0 or later. On native Windows, run `node --disable-warning=ExperimentalWarning <skill dir>/scripts/statechart.ts`",
     replace:
       "Deno 2.9 or later. On native Windows, run `node --disable-warning=ExperimentalWarning --require <skill dir>/scripts/strip-types.cjs <skill dir>/scripts/statechart.ts`",
+  },
+  {
+    // Hold the command in its first write. Upstream races to signal it before it finishes, and loses on a busy machine.
+    path: "skills/statechart/scripts/test/cli.test.ts",
+    count: 1,
+    find: `      signalWhile(signal, () => ({
+        dir: gridCase(150),
+        reached: (parent) => {
+          for (const f of fs.readdirSync(parent, { recursive: true, encoding: "utf8" }))
+            if (
+              path.basename(f) === "chart.mmd" &&
+              fs.statSync(path.join(parent, f), { throwIfNoEntry: false })?.size
+            )
+              return true;
+          return false;
+        },
+      })),
+`,
+    replace: `      signalWhile(signal, (fakes) => {
+        const writing = path.join(fakes, "writing");
+        const dir = gridCase(2);
+        fs.writeFileSync(
+          path.join(dir, "view.mjs"),
+          \`import fs from "node:fs";\\n\` +
+            \`const { writeSync } = fs;\\n\` +
+            \`fs.writeSync = (...args) => {\\n\` +
+            \`  const written = writeSync(...args);\\n\` +
+            \`  fs.closeSync(fs.openSync(\${JSON.stringify(writing)}, "w"));\\n\` +
+            \`  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);\\n\` +
+            \`  return written;\\n\` +
+            \`};\\n\`,
+        );
+        return { dir, reached: () => fs.existsSync(writing) };
+      }),
+`,
   },
   {
     path: "skills/statechart/scripts/test/cli.test.ts",

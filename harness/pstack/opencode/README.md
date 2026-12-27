@@ -257,15 +257,16 @@ twenty-four short skills, one principle each. `poteto-mode` indexes them inline 
 
 </details>
 
-## not shipped here
+## also in this plugin
 
-a few things `poteto-mode` references but doesn't bundle:
+in cursor, these skills come from the separate `cursor-team-kit` plugin. the opencode plugin includes them, so you don't need to install anything else:
 
-- `/deslop` and the `deslop` skill ship in the `cursor-team-kit` plugin.
-- `control-cli` (for CLIs and TUIs) and `control-ui` (for browser, Electron, web) ship in `cursor-team-kit` too.
-- use [native skill authoring](./docs/harness/opencode.md#author-a-skill) to create a skill. inside `poteto-mode`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md).
+- `/pstack:deslop` removes ai-generated slop from a diff.
+- `/pstack:control-cli` drives clis and tuis.
+- `/pstack:control-ui` drives browser, electron, and web uis.
+- `/pstack:verify-this` tests a claim against fresh local evidence.
 
-install `cursor-team-kit` alongside pstack if you want the full set.
+to create a skill, use [native skill authoring](./docs/harness/opencode.md#author-a-skill). inside `poteto-mode`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md).
 
 ## why are there no planning skills?
 
