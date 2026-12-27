@@ -16,6 +16,14 @@ exits 0 opencode plugin add "$package"
 exits 0 reload
 contains "the installed plugin is this commit" "${commit:0:7}" "$(opencode plugin list)"
 
+installed=$(dirname "$(list skill 'select(.id == "statechart") | .path' | jq -r '.[0]')")
+replay="$source/$folder/skills/statechart/scripts/test"
+spec="$replay/corpus/Login"
+JAVA="$replay/java.ts" TLA2TOOLS=tla2tools.jar STATECHART_REPLAY="$spec" \
+  exits 0 "$installed/scripts/statechart" "$spec/Login.tla" --view "$spec/view.mjs" --out "$HOME/chart"
+same "the installed statechart writes the committed report" "$(< "$spec/report.md")" "$(< "$HOME/chart/report.md")"
+same "the installed statechart writes the committed chart" "$(< "$spec/chart.mmd")" "$(< "$HOME/chart/chart.mmd")"
+
 cp "$CONFIG" "$HOME/enabled.json"
 configure '.plugins += ["-pstack"]'
 exits 1 reload --timeout 5000
