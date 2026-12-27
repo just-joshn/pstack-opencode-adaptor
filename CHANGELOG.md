@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.2.5] - 2026-12-27
+
+### Fixed
+
+- `/pstack:statechart` crashed with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` when Node was on `PATH`. OpenCode installs plugins under `node_modules`, where Node does not run TypeScript files. It now draws the chart. Deno has the same limit, so statechart now needs Deno 2.9 or later and says so on an older version.
+
 ## [4.2.4] - 2026-12-26
 
 ### Fixed

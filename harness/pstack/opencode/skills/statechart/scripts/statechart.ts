@@ -154,6 +154,8 @@ try {
           "--allow-write",
           "--allow-run",
           "--allow-env",
+          "--require",
+          path.join(import.meta.dirname, "strip-types.cjs"),
         ]
       : process.execArgv;
     const workerArgs =
