@@ -85,3 +85,38 @@ jobs:
         run: |
           npm exec --yes --package=@opencode/cli@latest -- npm run verify -- \
             --package "git+file://$PWD#$(git rev-parse HEAD)::path:harness/pstack/opencode"
+
+  tlc-and-lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Install TLC and Lean
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 --remote-name-all \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar \
+            https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-linux.zip
+          sha256sum --check --strict <<'EOF'
+          936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  tla2tools.jar
+          3013aba02bb8bf31b1cf8c9d956d60fb95bb1c10920dfe91abcaa59cb461ddac  lean-4.34.1-linux.zip
+          EOF
+          unzip -q lean-4.34.1-linux.zip
+          echo "TLA2TOOLS=$PWD/tla2tools.jar" >> "$GITHUB_ENV"
+          echo "LEAN_SYSROOT=$PWD/lean-4.34.1-linux" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Test pstack skill scripts and fail on a skipped test
+        shell: bash # Sets pipefail.
+        run: |
+          npm run test:skills | tee "$RUNNER_TEMP/skills.log"
+          grep -q '^ℹ skipped 0$' "$RUNNER_TEMP/skills.log" || {
+            echo "::error::Skill tests were skipped, or the test summary is missing."
+            grep '﹣' "$RUNNER_TEMP/skills.log"
+            exit 1
+          }
+      - name: Check the worktree audit against its model
+        run: node .opencode/skills/verify-worktree-audit/check.mjs
