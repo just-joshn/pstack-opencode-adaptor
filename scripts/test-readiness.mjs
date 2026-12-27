@@ -17,7 +17,8 @@ const failedLoad = {
   state: { status: "failed", error: "Plugin failed to load" },
 };
 
-function fake(replies, config = []) {
+// Each method answers its nth call with its nth reply, then repeats the last one.
+function fake(plugins, config = [], { agents = [], models = [[]] } = {}) {
   const dir = mkdtempSync(join(scratch, "cli-"));
   const bin = join(dir, "opencode");
   const log = join(dir, "calls.log");
@@ -32,23 +33,21 @@ if (process.argv.includes("config.get")) {
   process.stdout.write(JSON.stringify(config));
   process.exit(0);
 }
-const replies = ${JSON.stringify(replies)};
-const n = fs.readFileSync(log, "utf8").trim().split("\\n").length;
+const method = process.argv[3];
+const replies = ${JSON.stringify({ "plugin.list": plugins, "agent.list": [agents], "model.list": models })}[method];
+const n = fs.readFileSync(log, "utf8").split(JSON.stringify(method)).length - 1;
 const r = replies[Math.min(n, replies.length) - 1];
 if (r.exit) { process.stderr.write(r.stderr ?? "boom\\n"); process.exit(r.exit); }
 process.stdout.write(typeof r === "string" ? r : JSON.stringify({ location: { directory: "/x" }, data: r }));
 `,
     { mode: 0o755 },
   );
-  return {
-    bin,
-    log,
-    calls: () =>
-      readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((l) => JSON.parse(l)),
-  };
+  const calls = () =>
+    readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+  return { bin, log, calls, count: (method) => calls().filter((call) => call.includes(method)).length };
 }
 
 function run(bin, args = [], nodeArgs = []) {
@@ -63,10 +62,12 @@ function run(bin, args = [], nodeArgs = []) {
 }
 
 const readinessTimeout = 10_000;
-function runUntilFirstReply(reply) {
-  const { bin, log } = fake([reply]);
-  const clock = `import { existsSync } from "node:fs";
-    Date.now = () => existsSync(${JSON.stringify(log)}) ? ${readinessTimeout} : 0;`;
+// The clock stands still until the nth call to a method, then leaves this many milliseconds.
+function runUntil({ bin, log }, method, { calls = 1, left = 0 } = {}) {
+  const clock = `import { existsSync, readFileSync } from "node:fs";
+    const log = ${JSON.stringify(log)};
+    const calls = () => existsSync(log) ? readFileSync(log, "utf8").split(${JSON.stringify(JSON.stringify(method))}).length - 1 : 0;
+    Date.now = () => calls() >= ${calls} ? ${readinessTimeout - left} : 0;`;
   return run(
     bin,
     ["--timeout", String(readinessTimeout)],
@@ -80,7 +81,7 @@ test("waits through the empty first answer for the location, then reports active
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /pstack is active/);
   const calls = f.calls();
-  assert.equal(calls.filter((call) => call.includes("plugin.list")).length, 2);
+  assert.equal(f.count("plugin.list"), 2);
   assert.deepEqual(calls[0].slice(0, 2), ["api", "plugin.list"]);
   assert.ok(calls[0].includes("location[directory]=/proj"), "query is scoped to the location");
 });
@@ -240,6 +241,97 @@ test("an unknown config entry type blocks readiness", async () => {
   assert.match(r.stderr, /could not verify/);
 });
 
+const active = [[builtin, pstack({ status: "active" })]];
+const writer = "pstack/poteto-agent/main";
+const reasoner = { providerID: "fixture", id: "reasoner", enabled: true, variants: [{ id: "low" }] };
+const disabled = { providerID: "fixture", id: "off", enabled: false, variants: [] };
+const missing = { id: writer, model: { providerID: "fixture", id: "nope", variant: "zzz" } };
+
+for (const { label, model, reference } of [
+  { label: "a model", model: missing.model, reference: "fixture/nope#zzz" },
+  {
+    label: "a model from another provider",
+    model: { providerID: "other", id: "reasoner" },
+    reference: "other/reasoner",
+  },
+  {
+    label: "a variant",
+    model: { providerID: "fixture", id: "reasoner", variant: "zzz" },
+    reference: "fixture/reasoner#zzz",
+  },
+  { label: "an enabled entry for a model", model: { providerID: "fixture", id: "off" }, reference: "fixture/off" },
+]) {
+  test(`a pstack agent blocks readiness when the catalog never has ${label} it uses`, async () => {
+    const f = fake(active, [], { agents: [{ id: writer, model }], models: [[reasoner, disabled]] });
+    const r = await runUntil(f, "model.list", { calls: 3 });
+    assert.equal(r.code, 1, r.stdout);
+    assert.equal(
+      r.stderr,
+      `${writer} uses ${reference}, which this location's model catalog does not have. Rerun /pstack:setup-pstack or fix the model.\n`,
+    );
+    assert.equal(f.count("model.list"), 3, "polls until the deadline");
+    for (const call of f.calls()) assert.ok(call.includes("location[directory]=/proj"), call.join(" "));
+  });
+}
+
+test("readiness names every pstack agent with an unavailable model and no other", async () => {
+  const agents = [
+    missing,
+    { id: "pstack/poteto-agent/ok", model: { providerID: "fixture", id: "reasoner" } },
+    { id: "pstack/readonly/judge", model: { providerID: "fixture", id: "reasoner", variant: "high" } },
+  ];
+  const r = await runUntil(fake(active, [], { agents, models: [[reasoner]] }), "model.list");
+  assert.equal(r.code, 1, r.stdout);
+  assert.match(r.stderr, /pstack\/poteto-agent\/main uses fixture\/nope#zzz,/);
+  assert.match(r.stderr, /pstack\/readonly\/judge uses fixture\/reasoner#high,/);
+  assert.doesNotMatch(r.stderr, /pstack\/poteto-agent\/ok/);
+});
+
+test("a model that the catalog loads later passes", async () => {
+  const agents = [{ id: writer, model: { providerID: "fixture", id: "reasoner", variant: "low" } }];
+  const f = fake(active, [], { agents, models: [[], [{ ...reasoner, variants: [] }], [reasoner]] });
+  const r = await run(f.bin);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(f.count("model.list"), 3);
+});
+
+test("available, inherited and unrelated models pass after one look at the catalog", async () => {
+  const agents = [
+    { id: writer, model: { providerID: "fixture", id: "reasoner", variant: "low" } },
+    { id: "pstack/poteto-agent/default", model: { providerID: "fixture", id: "reasoner", variant: "default" } },
+    { id: "pstack/poteto-agent/unset", model: { providerID: "fixture", id: "reasoner" } },
+    { id: "pstack/poteto-agent" },
+    { ...missing, id: "reviewer" },
+    { ...missing, id: "team/pstack/main" },
+  ];
+  const f = fake(active, [], { agents, models: [[reasoner]] });
+  const r = await run(f.bin);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(f.count("agent.list"), 1);
+  assert.equal(f.count("model.list"), 1);
+});
+
+test("a catalog larger than one mebibyte passes", async () => {
+  const large = Array.from({ length: 1100 }, (_, i) => ({ ...reasoner, id: `m${i}`, name: "x".repeat(1024) }));
+  const agents = [{ id: writer, model: { providerID: "fixture", id: "m1099" } }];
+  const r = await run(fake(active, [], { agents, models: [large] }).bin);
+  assert.equal(r.code, 0, r.stderr);
+});
+
+test("a last look that the deadline cuts short still reports the unavailable model", async () => {
+  const f = fake(active, [], { agents: [missing], models: [[reasoner]] });
+  const r = await runUntil(f, "model.list", { left: 1 });
+  assert.equal(r.code, 1, r.stderr);
+  assert.match(r.stderr, /pstack\/poteto-agent\/main uses fixture\/nope#zzz,/);
+});
+
+test("a deadline that passes before the first look at the catalog is a timeout, not ready", async () => {
+  const f = fake(active, [], { agents: [missing], models: [[reasoner]] });
+  const r = await runUntil(f, "config.get", { left: 1 });
+  assert.equal(r.code, 1, r.stderr);
+  assert.match(r.stderr, new RegExp(`did not list agents and models for /proj within ${readinessTimeout} ms`));
+});
+
 test("passes --server through to opencode", async () => {
   const f = fake([[builtin, pstack({ status: "active" })]]);
   const r = await run(f.bin, ["--server", "http://127.0.0.1:9"]);
@@ -249,13 +341,13 @@ test("passes --server through to opencode", async () => {
 });
 
 test("reports a missing plugin after the bounded wait", async () => {
-  const r = await runUntilFirstReply([builtin]);
+  const r = await runUntil(fake([[builtin]]), "plugin.list");
   assert.equal(r.code, 1);
   assert.match(r.stderr, /pstack is not installed for \/proj/);
 });
 
 test("reports a location that never loads as a timeout, not as missing", async () => {
-  const r = await runUntilFirstReply([]);
+  const r = await runUntil(fake([[]]), "plugin.list");
   assert.equal(r.code, 1);
   assert.match(r.stderr, new RegExp(`did not load plugins for /proj within ${readinessTimeout} ms`));
 });
