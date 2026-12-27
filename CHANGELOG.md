@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.2.3] - 2026-12-26
+
+### Fixed
+
+- The worktree audit no longer marks a worktree `safe` when a chat that uses it acts during the audit. It missed a waiting prompt that was delivered while the audit read that chat. In a project with more than 200 sessions, it also missed a chat that became active between two pages of the session list.
+
 ## [4.2.2] - 2026-12-25
 
 ### Fixed
