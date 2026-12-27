@@ -3053,7 +3053,8 @@ test("default aliases respect the setup snapshot, and commands forward the user 
     skills: [{ id: "deslop" }],
   });
   await api(`session/${id}/command`, { name: "why", text: "", skills: [{ id: "why" }] });
-  const [forwarded, fallback] = await api(`session/${id}/inbox`);
+  await api(`session/${id}/command`, { name: "pstack:how", text: "  " });
+  const [forwarded, fallback, blank] = await api(`session/${id}/inbox`);
   assert.equal(forwarded.sessionID, id);
   assert.equal(forwarded.delivery, "queue");
   assert.equal(forwarded.payload.text, "Review these changes");
@@ -3066,6 +3067,7 @@ test("default aliases respect the setup snapshot, and commands forward the user 
     fallback.payload.skills.map(({ id }) => id),
     ["why"],
   );
+  assert.equal(blank.payload.text, "Follow the how skill.");
 });
 
 test("bareAliases: false registers only namespaced commands and leaves the bare names to others", async () => {

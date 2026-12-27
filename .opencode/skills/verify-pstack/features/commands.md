@@ -5,6 +5,7 @@ A user starts any bundled skill from the prompt. OpenCode attaches the skill's t
 ## Sub-features
 
 - `command-slash` runs a skill with `/pstack:<id>`.
+- `command-no-request` sends `Follow the <id> skill.` when the user types no request.
 - `command-alias` offers the same skill as `/<id>` when that name is free.
 - `command-mention` attaches a skill with `@<id>`.
 - `command-delivery` sends the full bundled skill text to the model.
@@ -31,6 +32,18 @@ $V tui "$R" type '/pstack:how slash probe'
 $V tui "$R" key Enter
 $V tui "$R" wait 'Scripted reply to: slash probe'
 $V tui "$R" show command-slash
+```
+
+**No request.** Pick the command from the menu, type only spaces and submit. The message and the reply both say `Follow the how skill.`
+
+```sh
+$V tui "$R" type '/pstack:ho'
+$V tui "$R" wait '/pstack:how +'
+$V tui "$R" key Enter
+$V tui "$R" type '  '
+$V tui "$R" key Enter
+$V tui "$R" wait 'Scripted reply to: Follow the how skill\.'
+$V tui "$R" show command-no-request
 ```
 
 **Bare alias.** Type the bare name. The menu lists `/how` with `Run the how skill`.

@@ -11,6 +11,14 @@ tui key Enter
 tui wait 'Scripted reply to: slash probe'
 same "a slash command sends the bundled skill" true "$(delivered "$how" 'slash probe')"
 
+tui type '/pstack:ho'
+tui wait '/pstack:how +'
+tui key Enter
+tui type '  '
+tui key Enter
+tui wait 'Scripted reply to: Follow the how skill\.'
+same "a slash command with no request sends a default one" true "$(delivered "$how" 'Follow the how skill.')"
+
 tui type '/how'
 tui wait '/how  +Run the how skill'
 tui key C-u
