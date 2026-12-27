@@ -33,13 +33,14 @@ function move(chat, directory) {
 
 const reads = {
   "location.get": () => ({ directory: main, project: { id: "project", canonical: main } }),
-  "session.list"({ order = "desc", cursor }) {
+  // The cursor does not keep the limit. `sessionPage` stands for the audit's 200 and 1 for OpenCode's default of 50.
+  "session.list"({ order = "desc", limit, cursor }) {
     const anchor = cursor ? JSON.parse(cursor) : { order };
     const sign = anchor.order === "desc" ? -1 : 1;
     const data = sessions
       .filter(({ time }) => anchor.time === undefined || sign * (time.updated - anchor.time) > 0)
       .sort((a, b) => sign * (a.time.updated - b.time.updated))
-      .slice(0, sessionPage)
+      .slice(0, limit ? sessionPage : 1)
       .map(({ messages: _messages, inbox: _inbox, ...info }) => info);
     const last = data.at(-1);
     return { data, cursor: { next: last && JSON.stringify({ order: anchor.order, time: last.time.updated }) } };
