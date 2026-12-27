@@ -95,6 +95,7 @@ EOF
 
 ## Gotchas
 
+- Before the first message, the menu is narrow and cuts off descriptions. Wait for the name only, such as `/how +`.
 - The first `Enter` after `@how` accepts the menu item. It does not submit the message.
 - OpenCode also asks the model for a session title. Those requests have no tools, so filter them out.
 - Some skills, such as `poteto-mode`, are hidden from the model's own skill list by design. Their commands still work.
