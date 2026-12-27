@@ -67,7 +67,7 @@ function stubOpencode(
   },
 ) {
   const stub = `#!/usr/bin/env node
-const { appendFileSync } = require("node:fs");
+const { appendFileSync, readFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(fx.dir, "calls.log"))}, JSON.stringify(args) + "\\n");
 const param = (k) => args.map((a) => a.startsWith(k + "=") ? a.slice(k.length + 1) : null).find((v) => v !== null);
@@ -82,6 +82,13 @@ const transcripts = ${JSON.stringify(transcripts)};
 for (const [operation, key] of [["session.message.list", "messages"], ["session.inbox.list", "inbox"]]) {
   if (!args.includes(operation)) continue;
   const transcript = transcripts[param("sessionID")];
+  if (transcript?.deliverAfterFirstRead) {
+    const earlier = readFileSync(${JSON.stringify(join(fx.dir, "calls.log"))}, "utf8").split("sessionID=" + param("sessionID"));
+    if (earlier.length > 2) {
+      transcript.messages = transcript.inbox.map(({ type, payload }) => ({ type, ...payload }));
+      transcript.inbox = [];
+    }
+  }
   const data = transcript?.[key] ?? [];
   const res = key === "messages" && transcript?.messagePages
     ? transcript.messagePages[Number(param("cursor") ?? 0)]
@@ -94,6 +101,19 @@ if (!args.includes("session.list")) process.exit(1);
 const reply = ${JSON.stringify(reply)};
 if (reply === "fail") process.exit(1);
 if (typeof reply === "string") { process.stdout.write(reply); process.exit(0); }
+if (reply.activeBetweenPages) {
+  const { order, after } = JSON.parse(param("cursor") ?? JSON.stringify({ order: param("order") ?? "desc" }));
+  const sign = order === "desc" ? -1 : 1;
+  if (after !== undefined) reply.data.find((s) => s.id === reply.activeBetweenPages).time.updated = Date.now();
+  const data = reply.data
+    .filter((s) => after === undefined || sign * (s.time.updated - after) > 0)
+    .sort((a, b) => sign * (a.time.updated - b.time.updated))
+    .slice(0, 2);
+  const last = data.at(-1);
+  const cursor = last && JSON.stringify({ order, after: last.time.updated });
+  process.stdout.write(JSON.stringify({ data, cursor: { next: cursor } }));
+  process.exit(0);
+}
 const pages = Array.isArray(reply) ? reply : [reply];
 const res = pages[Number(param("cursor") ?? 0)];
 if (res === "fail" || res === undefined) process.exit(1);
@@ -803,6 +823,31 @@ test("busy children hold queued move destinations before delivery, including sym
     [fx.wt]: ["ses_linked<ses_parent", "verify-recent-chat"],
     [unused]: ["-", "safe"],
   });
+});
+
+test("a waiting prompt delivered while the audit reads its session still holds the worktree it names", () => {
+  const fx = fixture();
+  const prompt = { type: "user", delivery: "queue", payload: { text: `Continue in ${fx.wt}` } };
+  stubOpencode(fx, page(session("ses_main", fx.repo, recent())), {
+    ses_main: { inbox: [prompt], deliverAfterFirstRead: true },
+  });
+  const row = audit(fx);
+  assert.equal(row.SESSION, "ses_main");
+  assert.equal(row.BUCKET, "verify-recent-chat");
+});
+
+test("a session that stays active between session pages still holds its worktree", () => {
+  const fx = fixture();
+  const { updated } = recent();
+  const sessions = [
+    session("ses_newest", fx.repo, { updated: updated + 2000 }),
+    session("ses_middle", fx.repo, { updated: updated + 1000 }),
+    session("ses_worker", fx.wt, { updated }),
+  ];
+  stubOpencode(fx, { ...page(...sessions), activeBetweenPages: "ses_worker" });
+  const row = audit(fx);
+  assert.equal(row.SESSION, "ses_worker");
+  assert.equal(row.BUCKET, "verify-recent-chat");
 });
 
 test("an unreadable historical page leaves the worktree unverified", () => {
