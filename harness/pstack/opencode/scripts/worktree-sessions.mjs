@@ -188,11 +188,12 @@ function api(operation, params) {
   );
 }
 
-function paged(operation, fixed, first, each) {
+// Every page needs the same parameters. The cursor does not keep the limit, and OpenCode's default is 50.
+function paged(operation, params, each) {
   const seen = new Set();
   let next;
   do {
-    const page = api(operation, [...fixed, ...(next ? [`cursor=${next}`] : first)]);
+    const page = api(operation, [...params, ...(next ? [`cursor=${next}`] : [])]);
     next = page.cursor?.next;
     if (next != null && (typeof next !== "string" || !next || seen.has(next) || seen.size >= 499))
       throw new Error(`Incomplete ${operation}`);
@@ -219,8 +220,8 @@ function scanSession({ id, found }, candidates, historical = false) {
     return candidates.size > 0;
   };
   // Delivery moves a prompt from the inbox to the messages, so read the inbox first.
-  paged("session.inbox.list", [`sessionID=${id}`], [], scan);
-  if (candidates.size) paged("session.message.list", [`sessionID=${id}`], ["limit=200"], scan);
+  paged("session.inbox.list", [`sessionID=${id}`], scan);
+  if (candidates.size) paged("session.message.list", [`sessionID=${id}`, "limit=200"], scan);
 }
 
 const server = process.env.PSTACK_OPENCODE_SERVER;
@@ -237,7 +238,7 @@ if (
   throw new Error("Could not resolve the main worktree's OpenCode project");
 // Oldest first: a session that becomes active moves ahead of the cursor, not behind it.
 let longestPage = 0;
-paged("session.list", [], ["limit=200", "order=asc", `project=${project.id}`], ({ data }) => {
+paged("session.list", ["limit=200", "order=asc", `project=${project.id}`], ({ data }) => {
   for (const session of data) {
     if (session.projectID !== project.id) throw new Error("Session is outside the OpenCode project");
     record(session);
