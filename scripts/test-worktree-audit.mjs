@@ -856,7 +856,7 @@ test("a session that stays active between session pages still holds its worktree
 test("a new chat after 250 older ones still holds its worktree", () => {
   const fx = fixture();
   const { updated } = old();
-  const older = Array.from({ length: 250 }, (_, i) => session(`ses_${i}`, fx.repo, { updated: updated + i }));
+  const older = Array.from({ length: 250 }, (_, i) => session(`ses_${i}`, fx.wt, { updated: updated + i }));
   stubOpencode(fx, { ...page(...older, session("ses_new", fx.wt, recent())), paged: {} });
   const row = audit(fx);
   assert.equal(row.SESSION, "ses_new");
