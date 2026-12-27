@@ -156,6 +156,18 @@ const SOURCE_REPLACEMENTS = [
     replace: `use [native skill authoring](./${ADAPTER}#author-a-skill) to create a skill. inside \`poteto-mode\`, pr-status requests go to the [babysit playbook](./skills/poteto-mode/playbooks/babysit.md).`,
   },
   {
+    path: "README.md",
+    count: 1,
+    find: "a read-only comment reviewer available as",
+    replace: "a comment reviewer that deletes comments but never edits code, available as",
+  },
+  {
+    path: "docs/guide/05-build-and-clean.md",
+    count: 1,
+    find: "a read-only reviewer with a short keep list:",
+    replace: "a reviewer that deletes comments but never edits code. It has a short keep list:",
+  },
+  {
     path: "skills/poteto-mode/playbooks/autonomous-run.md",
     count: 1,
     find: "Pick the wake mechanism using Cursor's `/loop` command (a built-in, not a pstack skill). An event to watch (CI, a merge, a ref advancing) gets a watcher subagent that wakes you on the event, with a long time-based heartbeat as fallback. No event gets a fixed-interval heartbeat sized to when the result is worth re-checking.",
