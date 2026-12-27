@@ -115,9 +115,12 @@ Close calls:
 - `/figure-it-out` designs one rigorous run. The Autonomous run playbook drives one task to a finish condition.
 - `/correct` starts from recurring agent mistakes and encodes fixes. `/no-prose` audits existing docs, rules, and skills top-down and deletes prose that fails blinded ablation.
 
+Also in this plugin, so the user doesn't need `cursor-team-kit`:
+
+- `/pstack:deslop`, `/pstack:control-cli`, `/pstack:control-ui`, and `/pstack:verify-this`.
+
 Not in pstack:
 
-- `/deslop`, `control-cli`, and `control-ui` ship in the `cursor-team-kit` plugin.
 - Use [OpenCode wakes](../../docs/harness/opencode.md#overnight-wakes) for unattended runs and [native skill authoring](../../docs/harness/opencode.md#author-a-skill) to create or revise skills.
 - pstack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
 
