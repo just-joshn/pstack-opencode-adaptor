@@ -87,10 +87,21 @@ export default Plugin.define({
       }
     })
 
-    const readonlySkills: unknown = ctx.options.readonlySkills
-    const skillIDs = Array.isArray(readonlySkills)
-      ? readonlySkills.filter((id): id is string => typeof id === "string" && /^[^*?]+$/.test(id))
-      : []
+    const warnings: string[] = []
+    const readIDs = (option: string, expected: string, valid: RegExp) => {
+      const { [option]: value = [] }: Record<string, unknown> = ctx.options
+      const usable = (id: unknown): id is string => typeof id === "string" && valid.test(id)
+      const ids = Array.isArray(value) ? value.filter(usable) : []
+      const ignored: unknown[] = Array.isArray(value) ? value.filter((id) => !usable(id)) : [value]
+      if (ignored.length) {
+        const list = ignored.map((entry) => JSON.stringify(entry)).join(", ")
+        warnings.push(
+          `pstack options.${option}: ignored ${list}. It must be an array of ${expected}.`,
+        )
+      }
+      return ids
+    }
+    const skillIDs = readIDs("readonlySkills", "skill IDs", /./s).filter((id) => !/[*?]/.test(id))
     const profiles = new Map<string, AgentProfile>([
       [
         "pstack/poteto-agent",
@@ -132,9 +143,12 @@ export default Plugin.define({
         },
       ],
     ])
-    const roleSeats: unknown = ctx.options.roleSeats
-    for (const id of Array.isArray(roleSeats) ? roleSeats : []) {
-      if (typeof id !== "string") continue
+    const roleSeats = readIDs(
+      "roleSeats",
+      "lowercase seat IDs, such as pstack/readonly/judge",
+      seatID,
+    )
+    for (const id of roleSeats) {
       const match = seatID.exec(id)
       if (!match) continue
       const [, profile, seat] = match
@@ -236,10 +250,10 @@ export default Plugin.define({
     })
 
     const { bareAliases = true } = ctx.options
-    const warning =
-      typeof bareAliases === "boolean"
-        ? ""
-        : ". pstack options.bareAliases must be a boolean. Bare aliases are off."
+    if (typeof bareAliases !== "boolean") {
+      warnings.push("pstack options.bareAliases must be a boolean. Bare aliases are off.")
+    }
+    const warning = warnings.length ? `. ${warnings.join(" ")}` : ""
     const existing =
       bareAliases === true
         ? new Set((await ctx.command.list()).data.map(({ name }) => name))
