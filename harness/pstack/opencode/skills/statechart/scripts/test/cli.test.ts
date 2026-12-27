@@ -481,18 +481,22 @@ for (const signal of ["SIGINT", "SIGTERM"] satisfies NodeJS.Signals[]) {
     `${signal} while the command writes its files stops it, and it writes nothing`,
     { timeout: 60_000 },
     () =>
-      signalWhile(signal, () => ({
-        dir: gridCase(150),
-        reached: (parent) => {
-          for (const f of fs.readdirSync(parent, { recursive: true, encoding: "utf8" }))
-            if (
-              path.basename(f) === "chart.mmd" &&
-              fs.statSync(path.join(parent, f), { throwIfNoEntry: false })?.size
-            )
-              return true;
-          return false;
-        },
-      })),
+      signalWhile(signal, (fakes) => {
+        const writing = path.join(fakes, "writing");
+        const dir = gridCase(2);
+        fs.writeFileSync(
+          path.join(dir, "view.mjs"),
+          `import fs from "node:fs";\n` +
+            `const { writeSync } = fs;\n` +
+            `fs.writeSync = (...args) => {\n` +
+            `  const written = writeSync(...args);\n` +
+            `  fs.closeSync(fs.openSync(${JSON.stringify(writing)}, "w"));\n` +
+            `  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);\n` +
+            `  return written;\n` +
+            `};\n`,
+        );
+        return { dir, reached: () => fs.existsSync(writing) };
+      }),
   );
 }
 

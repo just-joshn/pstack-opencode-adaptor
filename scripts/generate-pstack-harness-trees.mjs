@@ -384,6 +384,41 @@ const SOURCE_REPLACEMENTS = [
       "Deno 2.9 or later. On native Windows, run `node --disable-warning=ExperimentalWarning --require <skill dir>/scripts/strip-types.cjs <skill dir>/scripts/statechart.ts`",
   },
   {
+    // Hold the command in its first write. Upstream races to signal it before it finishes, and loses on a busy machine.
+    path: "skills/statechart/scripts/test/cli.test.ts",
+    count: 1,
+    find: `      signalWhile(signal, () => ({
+        dir: gridCase(150),
+        reached: (parent) => {
+          for (const f of fs.readdirSync(parent, { recursive: true, encoding: "utf8" }))
+            if (
+              path.basename(f) === "chart.mmd" &&
+              fs.statSync(path.join(parent, f), { throwIfNoEntry: false })?.size
+            )
+              return true;
+          return false;
+        },
+      })),
+`,
+    replace: `      signalWhile(signal, (fakes) => {
+        const writing = path.join(fakes, "writing");
+        const dir = gridCase(2);
+        fs.writeFileSync(
+          path.join(dir, "view.mjs"),
+          \`import fs from "node:fs";\\n\` +
+            \`const { writeSync } = fs;\\n\` +
+            \`fs.writeSync = (...args) => {\\n\` +
+            \`  const written = writeSync(...args);\\n\` +
+            \`  fs.closeSync(fs.openSync(\${JSON.stringify(writing)}, "w"));\\n\` +
+            \`  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);\\n\` +
+            \`  return written;\\n\` +
+            \`};\\n\`,
+        );
+        return { dir, reached: () => fs.existsSync(writing) };
+      }),
+`,
+  },
+  {
     path: "skills/statechart/scripts/test/cli.test.ts",
     count: 1,
     find: "or Deno 2.0 or later.",
