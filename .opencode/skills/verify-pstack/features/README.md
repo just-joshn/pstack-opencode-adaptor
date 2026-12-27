@@ -32,7 +32,7 @@ Each feature file has an H1 title, one paragraph on the behavior that users see,
 | [Run a bundled skill](./commands.md)     | `commands`       | Slash commands, bare aliases, `@` mentions, project overrides |
 | [Delegate to pstack agents](./agents.md) | `agents`         | Writers, read-only agents, the idle agent, unregistered seats |
 | [Configure models](./setup.md)           | `setup`          | Model planning, preview, refusal, apply, repair               |
-| [Install and check pstack](./install.md) | `install`        | Install from Git, readiness exit codes, disable and enable    |
+| [Install and check pstack](./install.md) | `install`        | Install from Git, statechart, readiness, disable and enable   |
 | [Audit worktrees](./worktree-audit.md)   | `worktree-audit` | Which worktrees the cleanup playbook calls safe               |
 
 ## Not mapped
@@ -42,6 +42,6 @@ Each feature file has an H1 title, one paragraph on the behavior that users see,
 | A real model follows a skill's instructions          | Only `scripts/test-sharpen.mjs`, for Sharpen. It can cost money, so ask first. |
 | Permission, policy and config edge cases in setup    | `npm run test:adapter`                                                         |
 | Moving a child to a worktree through the session API | `npm run test:adapter`                                                         |
-| `/statechart`                                        | `npm run test:skills`                                                          |
+| `/statechart` beyond one replayed TLA+ chart         | `npm run test:skills`                                                          |
 | The `watch-pr` script that the babysit playbook uses | Its own Bun tests. No npm script or CI job runs them.                          |
 | Updates from `github:...#main`                       | Nothing                                                                        |

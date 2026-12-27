@@ -1,10 +1,11 @@
 # Install and check pstack
 
-A user installs pstack from Git with one command, checks that it is ready, and can turn it off without uninstalling it. The readiness check tells apart a working plugin, a missing one and an unreachable server.
+A user installs pstack from Git with one command, checks that it is ready, and can turn it off without uninstalling it. The bundled `statechart` command runs from the installed copy. The readiness check tells apart a working plugin, a missing one and an unreachable server.
 
 ## Sub-features
 
 - `install-git` installs the package from a Git repository.
+- `install-statechart` draws a chart with the installed copy of `statechart`.
 - `install-disable` removes pstack's commands and agents with `"-pstack"`, and readiness exits `1`.
 - `install-enable` brings them back, and readiness exits `0`.
 - `install-unreachable` exits `2` when the CLI cannot reach the server.
@@ -12,6 +13,7 @@ A user installs pstack from Git with one command, checks that it is ready, and c
 ## How to get to it (user POV)
 
 - Run `opencode plugin add '<git package>'`.
+- Run `/pstack:statechart`, which runs `<skill dir>/scripts/statechart SPEC.tla`.
 - Run `node <pstack>/scripts/check-readiness.mjs --directory "$PWD"`.
 - Add `"-pstack"` to `plugins` in `opencode.json`.
 
@@ -37,6 +39,22 @@ opencode plugin add "git+file://$repo#$commit::path:harness/pstack/opencode"; ec
 reload; echo "readiness: $?"
 echo "expected commit: $commit"
 opencode plugin list
+EOF
+```
+
+**Statechart.** Run the installed copy on a saved TLC run, so it needs no Java and no network. The printed folder is under `node_modules/pstack`, `statechart` exits `0`, and `diff` prints nothing.
+
+```sh
+$V sh "$R" install-statechart <<'EOF'
+. "${VERIFY%.mjs}/lib.sh"
+installed=$(dirname "$(list skill 'select(.id == "statechart") | .path' | jq -r '.[0]')")
+replay="$PKG/skills/statechart/scripts/test"
+spec="$replay/corpus/Login"
+echo "$installed"
+JAVA="$replay/java.ts" TLA2TOOLS=tla2tools.jar STATECHART_REPLAY="$spec" \
+  "$installed/scripts/statechart" "$spec/Login.tla" --view "$spec/view.mjs" --out "$HOME/chart"; echo "statechart: $?"
+diff "$spec/report.md" "$HOME/chart/report.md"
+diff "$spec/chart.mmd" "$HOME/chart/chart.mmd"
 EOF
 ```
 
@@ -76,5 +94,6 @@ EOF
 
 - The doctor expects the checkout's plugin, so it reports `FAIL` after the install step. That is correct here.
 - A run from the checkout uses local `node_modules`. Only a Git install proves that the published dependencies resolve.
+- Node refuses to run TypeScript under `node_modules`, so a script can work from the checkout and fail for users. The statechart step takes `java.ts`, its stand-in for Java, from the checkout for the same reason.
 - This installs from the local repository. It does not prove the `github:` address or automatic updates.
 - Writers that a user configured under `agents` stay available when pstack is disabled. The README documents this.

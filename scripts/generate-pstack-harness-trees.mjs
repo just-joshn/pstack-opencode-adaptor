@@ -71,6 +71,7 @@ const HAND_WRITTEN = [
   "skills/control-cli/SKILL.md",
   "skills/control-ui/SKILL.md",
   "skills/verify-this/SKILL.md",
+  "skills/statechart/scripts/strip-types.cjs",
   ...OVERRIDES.keys(),
 ];
 const HAND_WRITTEN_SET = new Set(HAND_WRITTEN);
@@ -138,6 +139,7 @@ const INSTALL_REPLACEMENTS = [
 
 // Top-level await keeps Node 26 from printing a source frame for a caught view error.
 const STATECHART_WORKER = "skills/statechart/scripts/worker.ts";
+const STATECHART_LAUNCHER = "skills/statechart/scripts/statechart";
 const AUTOMATE_ME = "skills/automate-me/SKILL.md";
 const AUTHORING_GUIDE = "docs/guide/09-make-it-yours.md";
 const SOURCE_REPLACEMENTS = [
@@ -290,6 +292,63 @@ const SOURCE_REPLACEMENTS = [
     count: 1,
     find: "path.relative(second, launcher)",
     replace: "path.relative(fs.realpathSync(second), launcher)",
+  },
+  {
+    path: STATECHART_LAUNCHER,
+    count: 1,
+    find: 'entry=$(dirname "$self")/statechart.ts\n',
+    replace: [
+      'entry=$(dirname "$self")/statechart.ts',
+      "# --require reads a relative path such as scripts/strip-types.cjs as a package name.",
+      'strip=$(CDPATH= cd -- "$(dirname "$self")" && pwd)/strip-types.cjs',
+      "",
+    ].join("\n"),
+  },
+  {
+    path: STATECHART_LAUNCHER,
+    count: 1,
+    find: "exec node --disable-warning=ExperimentalWarning",
+    replace: 'exec node --disable-warning=ExperimentalWarning --require "$strip"',
+  },
+  {
+    path: STATECHART_LAUNCHER,
+    count: 1,
+    find: [
+      "-ge 2000000 ]; then",
+      '  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env "$entry" "$@"',
+      "fi",
+      'echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later."',
+    ].join("\n"),
+    replace: [
+      "-ge 2009000 ]; then",
+      '  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env --require "$strip" "$entry" "$@"',
+      "fi",
+      'echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.9 or later."',
+    ].join("\n"),
+  },
+  {
+    path: "skills/statechart/scripts/statechart.ts",
+    count: 1,
+    find: '          "--allow-env",\n',
+    replace: [
+      '          "--allow-env",',
+      '          "--require",',
+      '          path.join(import.meta.dirname, "strip-types.cjs"),',
+      "",
+    ].join("\n"),
+  },
+  {
+    path: "skills/statechart/SKILL.md",
+    count: 1,
+    find: "Deno 2.0 or later. On native Windows, run `node --disable-warning=ExperimentalWarning <skill dir>/scripts/statechart.ts`",
+    replace:
+      "Deno 2.9 or later. On native Windows, run `node --disable-warning=ExperimentalWarning --require <skill dir>/scripts/strip-types.cjs <skill dir>/scripts/statechart.ts`",
+  },
+  {
+    path: "skills/statechart/scripts/test/cli.test.ts",
+    count: 1,
+    find: "or Deno 2.0 or later.",
+    replace: "or Deno 2.9 or later.",
   },
   {
     path: "skills/poteto-mode/playbooks/authoring-a-skill.md",

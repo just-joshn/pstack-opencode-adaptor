@@ -45,5 +45,5 @@ exits() {
   local expected=$1 status=0
   shift
   output=$("$@" 2>&1) || status=$?
-  same "exit status of $*" "$expected" "$status"
+  same "exit status of $*" "$expected" "$status" || { echo "$output"; return 1; }
 }

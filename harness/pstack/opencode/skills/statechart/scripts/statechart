@@ -8,6 +8,8 @@ while [ -L "$self" ]; do
   esac
 done
 entry=$(dirname "$self")/statechart.ts
+# --require reads a relative path such as scripts/strip-types.cjs as a package name.
+strip=$(CDPATH= cd -- "$(dirname "$self")" && pwd)/strip-types.cjs
 version() {
   command -v "$1" >/dev/null || { echo 0; return; }
   "$1" --version 2>/dev/null | sed -n '1s/[^0-9]*\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1 \2 \3/p' | {
@@ -17,13 +19,13 @@ version() {
 }
 node=$(version node)
 if [ "$node" -ge 23006000 ] || { [ "$node" -ge 22018000 ] && [ "$node" -lt 23000000 ]; }; then
-  exec node --disable-warning=ExperimentalWarning "$entry" "$@"
+  exec node --disable-warning=ExperimentalWarning --require "$strip" "$entry" "$@"
 fi
 if [ "$(version bun)" -ge 1001005 ]; then
   exec bun "$entry" "$@"
 fi
-if [ "$(version deno)" -ge 2000000 ]; then
-  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env "$entry" "$@"
+if [ "$(version deno)" -ge 2009000 ]; then
+  exec deno run --quiet --no-prompt --allow-read --allow-write --allow-run --allow-env --require "$strip" "$entry" "$@"
 fi
-echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later." >&2
+echo "statechart needs Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.9 or later." >&2
 exit 127
