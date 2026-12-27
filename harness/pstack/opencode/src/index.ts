@@ -257,7 +257,7 @@ export default Plugin.define({
                 ...prompt,
                 sessionID,
                 delivery,
-                text: prompt.text || `Follow the ${id} skill.`,
+                text: prompt.text.trim() ? prompt.text : `Follow the ${id} skill.`,
                 skills: attachments.some((skill) => skill.id === id)
                   ? attachments
                   : [...attachments, { id }],

@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.2.4] - 2026-12-26
+
+### Fixed
+
+- A pstack command followed only by spaces, such as `/pstack:how` and an extra space, now tells the model to follow the skill. It sent a blank message, so the model received the skill with no instruction.
+
 ## [4.2.3] - 2026-12-26
 
 ### Fixed
