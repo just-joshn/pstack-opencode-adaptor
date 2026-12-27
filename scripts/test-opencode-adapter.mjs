@@ -393,6 +393,9 @@ export default {
 };`,
   );
   const pluginConfig = { package: plugin, options: { roleSeats: Object.keys(roleModels) } };
+  const misnamedSeats = Object.fromEntries(
+    ["pstack/readonly/Judge", "pstack/poteto-agent/Main", "pstack/custom"].map((id) => [id, { mode: "subagent" }]),
+  );
   await Promise.all([
     fixture("defaults", pluginConfig, {
       [reader]: { model: roleModels[reader], system: customSystem },
@@ -405,10 +408,14 @@ export default {
       ...pluginConfig,
       options: { ...pluginConfig.options, bareAliases: "false", readonlySkills: allowedSkills },
     }),
-    fixture("invalid-lists", {
-      ...pluginConfig,
-      options: { bareAliases: "false", roleSeats: "pstack/poteto-agent/a", readonlySkills: "deslop" },
-    }),
+    fixture(
+      "invalid-lists",
+      {
+        ...pluginConfig,
+        options: { bareAliases: "false", roleSeats: "pstack/poteto-agent/a", readonlySkills: "deslop" },
+      },
+      misnamedSeats,
+    ),
     fixture("invalid-entries", {
       ...pluginConfig,
       options: {
@@ -3441,6 +3448,21 @@ test("a project alias override cannot leave a pstack seat with default tool perm
     resources: ["pstack/poteto-agent/feature"],
   });
   assert.equal(delegate.effect, "deny");
+});
+
+test("a native agent with an invalid pstack seat name cannot use tools or be delegated to", async () => {
+  const { api, id, session } = await location("invalid-lists");
+  const effect = async (sessionID, action, resource) =>
+    (await api(`session/${sessionID}/permission`, { action, resources: [resource] })).effect;
+  for (const [agent, expected] of [
+    ["pstack/readonly/Judge", "deny"],
+    ["pstack/poteto-agent/Main", "deny"],
+    ["pstack/custom", "allow"],
+  ]) {
+    const child = await session(agent);
+    assert.equal(await effect(child.id, "edit", "sample file.txt"), expected, `${agent} edits`);
+    assert.equal(await effect(id, "subagent", agent), expected, `delegation to ${agent}`);
+  }
 });
 
 test("OpenCode enforces the readonly allowlist and denies bootstrap actions without disabling Comment Sicko edits", async () => {
