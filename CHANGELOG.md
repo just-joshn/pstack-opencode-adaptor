@@ -6,6 +6,7 @@
 
 - The readiness check said that pstack was ready when a `pstack/` agent was set to a model or variant that the location's model catalog did not have, and the first delegation to that agent failed. The check now exits `1` and names each such agent and its model. The catalog can still be loading after a restart, so the check waits until its deadline before it reports a model.
 - pstack dropped a `roleSeats` or `readonlySkills` option that was not an array, and entries such as the seat ID `pstack/readonly/Judge`, without a message. Each `/pstack:<id>` command description now names the option, the ignored values and what the option must be. Valid entries beside them still work.
+- A native agent whose ID starts like a pstack seat but has an invalid seat name, such as `pstack/readonly/Judge`, ran with every tool, so an agent that looked read-only could edit files. pstack now blocks it, as it blocks a valid seat that is not registered, and tells you to rename it. An agent such as `pstack/custom` still works.
 
 ## [4.2.5] - 2026-12-27
 

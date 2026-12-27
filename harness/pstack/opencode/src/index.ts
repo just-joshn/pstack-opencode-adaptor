@@ -4,7 +4,14 @@ import { type Agent, Model, Plugin, Skill } from "@opencode/plugin"
 import { parse } from "yaml"
 import { registerModelPlan } from "./model-plan.ts"
 import { ignoresResourceCase, wildcard, windows } from "./permissions.mjs"
-import { decodeReviewers, expandHome, isReviewer, readonlyAgent, seatID } from "./seats.mjs"
+import {
+  decodeReviewers,
+  expandHome,
+  isReserved,
+  isReviewer,
+  readonlyAgent,
+  seatID,
+} from "./seats.mjs"
 
 const root = new URL("../", import.meta.url)
 const adapter = fileURLToPath(new URL("docs/harness/opencode.md", root))
@@ -156,7 +163,7 @@ export default Plugin.define({
       if (!template) continue
       profiles.set(id, { ...template, description: `${template.description} Seat: ${seat}.` })
     }
-    const missingSeat = (id: string) => seatID.test(id) && !profiles.has(id)
+    const missingSeat = (id: string) => isReserved(id) && !profiles.has(id)
     const isReadOnly = (agent: string | undefined) =>
       agent !== undefined && isReviewer(agent) && profiles.has(agent)
     const permits = (agent: string | undefined, action: string, resources: readonly string[]) => {
@@ -222,7 +229,9 @@ export default Plugin.define({
       const unregistered = agent && missingSeat(agent) ? agent : target
       if (unregistered) {
         event.effect = "deny"
-        event.message = `Add ${unregistered} to options.roleSeats on the effective pstack plugin entry.`
+        event.message = seatID.test(unregistered)
+          ? `Add ${unregistered} to options.roleSeats on the effective pstack plugin entry.`
+          : `Rename ${unregistered}. A pstack seat name has only lowercase letters, numbers and single hyphens.`
         return
       }
       // OpenCode appends global rules after this plugin's agent rules, and session rules after both.
