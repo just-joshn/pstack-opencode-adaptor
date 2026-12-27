@@ -30,7 +30,7 @@ Then choose what else you need:
 
 ## Launch
 
-You need Node 22.18 or later, `opencode`, `tmux`, `jq`, Git and Bash on `PATH`. CI does not run these checks, and they have only been run on macOS. Install the plugin dependencies once, and again when `harness/pstack/opencode/package-lock.json` changes:
+You need Node 22.18 or later, `opencode`, `tmux`, `jq`, `curl`, Git and Bash on `PATH`. CI does not run these checks, and they have only been run on macOS. Install the plugin dependencies once, and again when `harness/pstack/opencode/package-lock.json` changes:
 
 ```sh
 npm ci --prefix harness/pstack/opencode
