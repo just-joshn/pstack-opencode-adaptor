@@ -283,6 +283,20 @@ const SOURCE_REPLACEMENTS = [
   {
     path: "skills/poteto-help/SKILL.md",
     count: 1,
+    find: "Not in pstack:\n\n- `/deslop`, `control-cli`, and `control-ui` ship in the `cursor-team-kit` plugin.\n",
+    replace: [
+      "Also in this plugin, so the user doesn't need `cursor-team-kit`:",
+      "",
+      "- `/pstack:deslop`, `/pstack:control-cli`, `/pstack:control-ui`, and `/pstack:verify-this`.",
+      "",
+      "Not in pstack:",
+      "",
+      "",
+    ].join("\n"),
+  },
+  {
+    path: "skills/poteto-help/SKILL.md",
+    count: 1,
     find: "`/loop` needs a check that can pass or fail, not a duration.",
     replace: "OpenCode wakes need a check that can pass or fail, not a duration.",
   },

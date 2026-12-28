@@ -3360,6 +3360,74 @@ test("read-only agents receive the bundled worker instructions once before actin
   }
 });
 
+test("global rules that allow everything do not offer a protected agent more tools", async () => {
+  const ghost = "pstack/poteto-agent/ghost";
+  await fixture("allow-all", { package: target, options: { roleSeats: [reader] } }, { [ghost]: { mode: "all" } });
+  const file = join(scratch, "allow-all", "opencode.json");
+  const config = JSON.parse(await readFile(file, "utf8"));
+  config.permissions = [{ action: "*", resource: "*", effect: "allow" }];
+  await writeFile(file, JSON.stringify(config));
+  const { api, session } = await location("allow-all");
+  const offered = async (agent) => {
+    const { id } = await session(agent, { model: { providerID: "fixture", id: "reader" }, title: "Tool probe" });
+    const text = `List the tools for ${agent}`;
+    await api(`session/${id}/prompt`, { text });
+    await api(`experimental/session/${id}/wait`, {});
+    const request = requests.find(({ messages }) => messages.some((message) => message.content === text));
+    assert.ok(request, `No model request for ${agent}`);
+    return (request.tools ?? []).map((tool) => tool.function.name).sort();
+  };
+  for (const agent of ["pstack/readonly", reader])
+    assert.deepEqual(await offered(agent), ["glob", "grep", "read"], agent);
+  for (const agent of ["pstack/bootstrap", ghost]) assert.deepEqual(await offered(agent), [], agent);
+  assert.ok((await offered("pstack/poteto-agent")).includes("write"));
+});
+
+test("pstack keeps a skill and a denial that an earlier plugin set", async () => {
+  const other = join(scratch, "other-plugin");
+  await mkdir(other);
+  await writeFile(
+    join(other, "package.json"),
+    JSON.stringify({ name: "other", type: "module", exports: { ".": "./index.mjs" } }),
+  );
+  const skill = { id: "how", name: "how", description: "Other", path: join(other, "SKILL.md"), content: "OTHER HOW" };
+  await writeFile(
+    join(other, "index.mjs"),
+    `export default {
+  id: "other",
+  async setup(ctx) {
+    await ctx.skill.transform((editor) => editor.add(${JSON.stringify(skill)}));
+    await ctx.permission.hook("evaluate", (event) => {
+      if (event.resources.includes("denied.txt")) event.effect = "deny";
+    });
+  },
+};`,
+  );
+  await fixture("earlier-plugin", {
+    package: target,
+    options: {
+      roleSeats: [reader],
+      readonlyAgents: { [reader]: { permissions: [{ action: "read", resource: "*", effect: "allow" }] } },
+    },
+  });
+  const file = join(scratch, "earlier-plugin", "opencode.json");
+  const config = JSON.parse(await readFile(file, "utf8"));
+  config.plugins.unshift(other);
+  await writeFile(file, JSON.stringify(config));
+  const { api, session } = await location("earlier-plugin");
+  const skills = new Map((await api("skill")).map(({ id, content }) => [id, content]));
+  assert.equal(skills.get("how"), "OTHER HOW");
+  assert.match(skills.get("why"), /^# Why/);
+  const { id } = await session(reader);
+  for (const [resource, effect] of [
+    ["denied.txt", "deny"],
+    ["sample file.txt", "allow"],
+  ]) {
+    const result = await api(`session/${id}/permission`, { action: "read", resources: [resource] });
+    assert.equal(result.effect, effect, resource);
+  }
+});
+
 test("a read-only judge reads Arena candidates outside the project unless the user denies the directory", async () => {
   const { api, directory, projectID, session } = await location("worktree");
   const sibling = join(scratch, "arena-candidate-git");
