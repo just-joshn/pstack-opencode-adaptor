@@ -145,8 +145,7 @@ async function testFeature(name, plugin) {
   const run = open(root);
   const log = join(run.evidence, `${name}.log`);
   const output = openSync(log, "a");
-  const script = `. "${features}/lib.sh"; . "${features}/${name}.sh"`;
-  const child = spawn("bash", ["-euo", "pipefail", "-c", script], {
+  const child = spawn("bash", ["-euo", "pipefail", "-c", '. "$1/lib.sh"; . "$1/$2.sh"', "verify", features, name], {
     cwd: join(run.work, "project"),
     detached: true,
     env: environment(run),
