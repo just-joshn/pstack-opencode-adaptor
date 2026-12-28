@@ -43,5 +43,5 @@ Each feature file has an H1 title, one paragraph on the behavior that users see,
 | Permission, policy and config edge cases in setup    | `npm run test:adapter`                                                         |
 | Moving a child to a worktree through the session API | `npm run test:adapter`                                                         |
 | `/statechart` beyond one replayed TLA+ chart         | `npm run test:skills`                                                          |
-| The `watch-pr` script that the babysit playbook uses | Its own Bun tests. No npm script or CI job runs them.                          |
+| The `watch-pr` script that the babysit playbook uses | `npm run test:watch-pr`                                                        |
 | Updates from `github:...#main`                       | Nothing                                                                        |

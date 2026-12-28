@@ -13,7 +13,8 @@
     "verify": "node scripts/verify.mjs test",
     "test:adapter": "node --test scripts/test-opencode-adapter.mjs scripts/test-gitlab-model-plan.mjs",
     "test:helpers": "node --test scripts/test-package.mjs scripts/test-readiness.mjs scripts/test-worktree-audit.mjs",
-    "test:skills": "node --disable-warning=ExperimentalWarning --test \"harness/pstack/opencode/skills/*/scripts/test/*.test.ts\""
+    "test:skills": "node --disable-warning=ExperimentalWarning --test \"harness/pstack/opencode/skills/*/scripts/test/*.test.ts\"",
+    "test:watch-pr": "cd harness/pstack/opencode/skills/poteto-mode/scripts && bun install --frozen-lockfile && bun run test && bun run typecheck"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

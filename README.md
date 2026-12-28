@@ -72,9 +72,12 @@ npm run check
 npm exec --yes --package=@opencode/cli@latest -- npm run test:adapter
 npm run test:helpers
 npm run test:skills
+npm run test:watch-pr
 ```
 
-The adapter suite starts an isolated server with a loopback model provider. Run it with the latest OpenCode V2 release as shown above. `npm run test:helpers` requires Git, Bash and `jq`.
+The adapter suite starts an isolated server with a loopback model provider. Run it with the latest OpenCode V2 release as shown above. `npm run test:helpers` requires Git, Bash and `jq`. `npm run test:watch-pr` requires Bun.
+
+`npm run test:skills` skips the tests that need TLC or Lean. To run them, set `TLA2TOOLS` to the path of `tla2tools.jar` 1.7.4 and `LEAN_SYSROOT` to a Lean 4.34.1 toolchain. TLC also needs Java 11 or later. CI sets both and fails if a skill test is skipped.
 
 `npm run verify` installs the plugin into an isolated OpenCode and drives it through the TUI and CLI with a scripted model. It also requires `opencode` and `tmux`. Run `node scripts/verify.mjs` to see the commands for exploring by hand.
 
