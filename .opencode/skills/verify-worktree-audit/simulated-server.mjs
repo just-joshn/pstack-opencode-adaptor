@@ -5,7 +5,7 @@ import childProcess from "node:child_process";
 import { writeSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 
-const { main, tree, sessionPage, sessions, step } = JSON.parse(process.env.SIMULATION);
+const { main, tree, sessionLimit, sessions, step } = JSON.parse(process.env.SIMULATION);
 const calls = [];
 
 const steps = {
@@ -31,15 +31,18 @@ function move(chat, directory) {
   chat.time.updated = Date.now();
 }
 
+const pageWithoutLimit = 1;
+
 const reads = {
   "location.get": () => ({ directory: main, project: { id: "project", canonical: main } }),
-  "session.list"({ order = "desc", cursor }) {
+  // The cursor does not keep the limit.
+  "session.list"({ order = "desc", limit, cursor }) {
     const anchor = cursor ? JSON.parse(cursor) : { order };
     const sign = anchor.order === "desc" ? -1 : 1;
     const data = sessions
       .filter(({ time }) => anchor.time === undefined || sign * (time.updated - anchor.time) > 0)
       .sort((a, b) => sign * (a.time.updated - b.time.updated))
-      .slice(0, sessionPage)
+      .slice(0, limit ? sessionLimit : pageWithoutLimit)
       .map(({ messages: _messages, inbox: _inbox, ...info }) => info);
     const last = data.at(-1);
     return { data, cursor: { next: last && JSON.stringify({ order: anchor.order, time: last.time.updated }) } };

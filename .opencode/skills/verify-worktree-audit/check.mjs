@@ -23,21 +23,31 @@ const message = "MessageAboutTreeIsNoticed";
 const waiting = "WaitingItemAboutTreeIsNoticed";
 const rules = [inTree, message, waiting];
 const sizes = {
-  "3 sessions on one page": 3,
-  "3 sessions, 2 a page": 2,
-  "3 sessions, 1 a page": 1,
+  "4 sessions on one page": 4,
+  "4 sessions, 2 a page": 2,
+  "4 sessions, 1 a page": 1,
 };
 
 // Rules that the code breaks today, as { size: { rule: "finding 1" } }. SKILL.md describes each finding.
 const known = {};
 
 // A design that keeps every rule, and one broken variant for each guard. Each variant must break the rule it names.
-const sound = { SessionPage: "= 1", ListOrder: '= "asc"', ScanOrder: "<- InboxThenMessages" };
+const sound = {
+  SessionLimit: "= 1",
+  LimitOnEveryPage: "= TRUE",
+  ListOrder: '= "asc"',
+  ScanOrder: "<- InboxThenMessages",
+};
 const variants = [
   { name: "session.list newest first", change: { ListOrder: '= "desc"' }, guard: inTree },
   { name: "the inbox read after the messages", change: { ScanOrder: "<- MessagesThenInbox" }, guard: waiting },
   { name: "no inbox read", change: { ScanOrder: "<- MessagesOnly" }, guard: waiting },
   { name: "only the first session page", change: { FollowSessionPages: "= FALSE" }, guard: inTree },
+  {
+    name: "a limit on the first session page only",
+    change: { SessionLimit: "= 2", LimitOnEveryPage: "= FALSE" },
+    guard: inTree,
+  },
   { name: "only the first message page", change: { FollowMessagePages: "= FALSE" }, guard: message },
   { name: "no session location check", change: { ChecksLocation: "= FALSE" }, guard: inTree },
 ];
@@ -155,7 +165,7 @@ const uses = [
 ];
 
 function simulate(size, position, chat, step) {
-  const ids = ["other-1", "other-2"].toSpliced(position, 0, "chat");
+  const ids = ["other-1", "other-2", "other-3"].toSpliced(position, 0, "chat");
   const hourAgo = Date.now() - 3_600_000;
   const sessions = ids.map((id, i) => ({
     id,
@@ -166,7 +176,7 @@ function simulate(size, position, chat, step) {
     inbox: [],
     ...(id === "chat" && chat),
   }));
-  const simulation = { main, tree, sessionPage: sizes[size], sessions, step };
+  const simulation = { main, tree, sessionLimit: sizes[size], sessions, step };
   return new Promise((resolve, reject) => {
     const preload = new URL("simulated-server.mjs", import.meta.url).href;
     const child = spawn(process.execPath, ["--import", preload, helper, main, tree], {
@@ -189,7 +199,7 @@ function simulate(size, position, chat, step) {
 async function replay(limit) {
   const failures = Object.fromEntries(Object.keys(sizes).map((size) => [size, {}]));
   const jobs = Object.keys(sizes).flatMap((size) =>
-    [0, 1, 2].flatMap((position) => [undefined, ...uses].map((use) => ({ size, position, use }))),
+    [0, 1, 2, 3].flatMap((position) => [undefined, ...uses].map((use) => ({ size, position, use }))),
   );
   const runs = await each(jobs, limit, async ({ size, position, use }) => {
     const quiet = await simulate(size, position, use?.chat);
@@ -219,7 +229,7 @@ function report(label, ok, note) {
 
 const limit = Math.max(2, Math.floor(availableParallelism() / 2));
 const tlc = await findTlc();
-const pageOf = (size) => ({ SessionPage: `= ${sizes[size]}` });
+const pageOf = (size) => ({ SessionLimit: `= ${sizes[size]}` });
 const cases = [
   ...Object.keys(sizes).flatMap((size) => rules.map((rule) => ({ size, rule, values: pageOf(size), checked: [rule] }))),
   ...Object.keys(sizes).map((size) => ({ size, values: { ...sound, ...pageOf(size) }, checked: rules })),

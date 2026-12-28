@@ -9,6 +9,7 @@ Before a cleanup, a user lists every linked worktree with a verdict. The audit p
 - `audit-untracked` sends a worktree with untracked files to review.
 - `audit-recent` flags a worktree that a recent session used, and names the session.
 - `audit-no-delete` leaves every worktree in place.
+- `audit-crowded` finds the newest session in a project with more sessions than OpenCode returns at once.
 
 ## How to get to it (user POV)
 
@@ -34,9 +35,25 @@ git worktree list
 EOF
 ```
 
+**Crowded project.** Create a second repository with one worktree and 250 sessions in it, start one more session there, then run the audit. The `SESSION` column has the same ID as the last session.
+
+```sh
+$V sh "$R" audit-crowded <<'EOF'
+crowded="$HOME/trees/crowded"
+git init -q -b main "$HOME/other"
+git -C "$HOME/other" commit -q --allow-empty -m other
+git -C "$HOME/other" worktree add -q -b crowded "$crowded"
+curl -fsSZ -u "opencode:$OPENCODE_PASSWORD" --json "$(jq -nc --arg directory "$crowded" '{location: {$directory}}')" \
+  "$SERVER/api/session?older=[1-250]" > /dev/null
+(cd "$crowded" && opencode run --format json 'hello' | jq -rs '"newest: \(.[0].sessionID)"')
+bash "$PKG/skills/poteto-mode/scripts/worktree-audit.sh" -b main "$HOME/other"
+EOF
+```
+
 ## Gotchas
 
 - Always pass `-b main`. The fixture has no remote, so the script has no default base.
 - The `PR` column is always `-` here, because the fixture has no remote. `npm run test:helpers` covers pull request verdicts with a fake `gh`.
 - `verify-unknown-chat` means that the audit could not read the sessions. In a healthy run, that is a failure.
-- This journey uses a quiet server. For a change to `scripts/worktree-sessions.mjs`, also run `@verify-worktree-audit`, which covers chats that act during the audit.
+- Every session in the crowded project is in the one worktree, so the audit does not read their messages. Sessions elsewhere take two requests each, and 250 of them take about a minute.
+- These journeys use a quiet server. For a change to `scripts/worktree-sessions.mjs`, also run `@verify-worktree-audit`, which covers chats that act during the audit.

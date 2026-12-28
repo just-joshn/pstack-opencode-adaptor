@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.2.7] - 2026-12-27
+
+### Fixed
+
+- In a project with more than 250 sessions, the worktree audit missed the newest chats. It could mark a worktree `safe` while a chat was using it. OpenCode returned 200 sessions on the first page and 50 on the next, and the audit took the shorter page as the last one. It now asks for 200 on every page. Versions 4.2.3 to 4.2.6 have this problem, so run the audit again before you delete worktrees that one of them marked `safe`.
+- `/pstack:poteto-help` said that `/deslop`, `control-cli` and `control-ui` come from another plugin. It now lists them, and `verify-this`, as part of pstack.
+
 ## [4.2.6] - 2026-12-27
 
 ### Fixed

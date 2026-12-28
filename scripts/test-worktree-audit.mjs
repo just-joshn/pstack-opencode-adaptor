@@ -101,14 +101,17 @@ if (!args.includes("session.list")) process.exit(1);
 const reply = ${JSON.stringify(reply)};
 if (reply === "fail") process.exit(1);
 if (typeof reply === "string") { process.stdout.write(reply); process.exit(0); }
-if (reply.activeBetweenPages) {
+if (reply.paged) {
+  // As in OpenCode, the cursor does not keep the limit, and a page without one has 50 sessions.
+  const { active, largestPage = 200 } = reply.paged;
+  const limit = Math.min(Number(param("limit") ?? 50), largestPage);
   const { order, after } = JSON.parse(param("cursor") ?? JSON.stringify({ order: param("order") ?? "desc" }));
   const sign = order === "desc" ? -1 : 1;
-  if (after !== undefined) reply.data.find((s) => s.id === reply.activeBetweenPages).time.updated = Date.now();
+  if (active && after !== undefined) reply.data.find((s) => s.id === active).time.updated = Date.now();
   const data = reply.data
     .filter((s) => after === undefined || sign * (s.time.updated - after) > 0)
     .sort((a, b) => sign * (a.time.updated - b.time.updated))
-    .slice(0, 2);
+    .slice(0, limit);
   const last = data.at(-1);
   const cursor = last && JSON.stringify({ order, after: last.time.updated });
   process.stdout.write(JSON.stringify({ data, cursor: { next: cursor } }));
@@ -844,9 +847,19 @@ test("a session that stays active between session pages still holds its worktree
     session("ses_middle", fx.repo, { updated: updated + 1000 }),
     session("ses_worker", fx.wt, { updated }),
   ];
-  stubOpencode(fx, { ...page(...sessions), activeBetweenPages: "ses_worker" });
+  stubOpencode(fx, { ...page(...sessions), paged: { active: "ses_worker", largestPage: 2 } });
   const row = audit(fx);
   assert.equal(row.SESSION, "ses_worker");
+  assert.equal(row.BUCKET, "verify-recent-chat");
+});
+
+test("a new chat after 250 older ones still holds its worktree", () => {
+  const fx = fixture();
+  const { updated } = old();
+  const older = Array.from({ length: 250 }, (_, i) => session(`ses_${i}`, fx.wt, { updated: updated + i }));
+  stubOpencode(fx, { ...page(...older, session("ses_new", fx.wt, recent())), paged: {} });
+  const row = audit(fx);
+  assert.equal(row.SESSION, "ses_new");
   assert.equal(row.BUCKET, "verify-recent-chat");
 });
 
