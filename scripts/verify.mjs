@@ -460,3 +460,5 @@ async function end(run) {
   }
   rmSync(run.work, { recursive: true, force: true });
 }
+
+export const mergeGateProbe   =   1
